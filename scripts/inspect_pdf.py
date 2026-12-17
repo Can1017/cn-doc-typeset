@@ -1,28 +1,36 @@
 #!/usr/bin/env python3
-"""Inspect a compiled PDF on macOS: print page count, outline, clickable links, and render PNG previews."""
+"""
+Cross-platform PDF inspection helper:
+  - macOS: uses native Swift PDFKit + AppKit (zero extra Python deps)
+  - Linux / Windows: automatically falls back to pypdf + pypdfium2
+    (run via `uv run --with pypdf --with pypdfium2 --with pillow python3 inspect_pdf.py ...`)
+"""
 
 from __future__ import annotations
 import argparse
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import List
 
 
-def main():
-    ap = argparse.ArgumentParser(description="核验 PDF 页数、书签大纲、可点击链接并渲染关键页 PNG 供视觉检查")
-    ap.add_argument("pdf", help="PDF 文件路径")
-    ap.add_argument("--pages", default="auto", help="要渲染的页码，逗号分隔（如 1,2,5）或 auto（前 3 页 + 末页）或 all")
-    ap.add_argument("--out-dir", default="/tmp/pdf_inspect", help="PNG 输出目录（默认 /tmp/pdf_inspect）")
-    ap.add_argument("--scale", type=float, default=1.6, help="渲染倍率（默认 1.6）")
-    args = ap.parse_args()
+def parse_pages(page_arg: str, total: int) -> List[int]:
+    if page_arg == "all":
+        return list(range(1, total + 1))
+    if page_arg == "auto":
+        return sorted({p for p in (1, 2, 3, total) if 1 <= p <= total})
+    out = []
+    for tok in page_arg.split(","):
+        tok = tok.strip()
+        if tok.isdigit():
+            n = int(tok)
+            if 1 <= n <= total:
+                out.append(n)
+    return sorted(set(out))
 
-    pdf_path = Path(args.pdf).resolve()
-    out_dir = Path(args.out_dir).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
 
-    if sys.platform != "darwin":
-        raise SystemExit("inspect_pdf.py 依赖 macOS PDFKit；非 macOS 环境请改用 pypdfium2/pdftoppm。")
-
+def inspect_macos(pdf_path: Path, out_dir: Path, page_arg: str, scale: float):
     swift_code = f"""
 import PDFKit
 import AppKit
@@ -65,7 +73,7 @@ if let root = doc.outlineRoot {{
     walk(root, 0)
 }}
 
-let pageArg = "{args.pages}"
+let pageArg = "{page_arg}"
 var targets: [Int] = []
 if pageArg == "all" {{
     targets = Array(1...total)
@@ -76,7 +84,7 @@ if pageArg == "all" {{
     targets = pageArg.split(separator: ",").compactMap {{ Int($0.trimmingCharacters(in: .whitespaces)) }}.filter {{ $0 >= 1 && $0 <= total }}
 }}
 
-let scale: CGFloat = {args.scale}
+let scale: CGFloat = {scale}
 for pNum in targets {{
     let page = doc.page(at: pNum - 1)!
     let rect = page.bounds(for: .mediaBox)
@@ -99,6 +107,81 @@ for pNum in targets {{
 }}
 """
     subprocess.run(["swift", "-e", swift_code], check=True)
+
+
+def inspect_cross_platform(pdf_path: Path, out_dir: Path, page_arg: str, scale: float):
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise SystemExit(
+            "非 macOS 环境需要 pypdf 与 pypdfium2，请执行：\n"
+            "  uv run --with pypdf --with pypdfium2 --with pillow python3 inspect_pdf.py <pdf>"
+        ) from exc
+
+    reader = PdfReader(str(pdf_path))
+    total = len(reader.pages)
+    print(f"PDF Pages: {total}")
+
+    total_links = 0
+    for i, pg in enumerate(reader.pages):
+        annots = pg.get("/Annots") or []
+        c = sum(1 for a in annots if a.get_object().get("/Subtype") == "/Link")
+        total_links += c
+        if i < 4 and c > 0:
+            print(f"  Page {i + 1} clickable links: {c}")
+    print(f"Total clickable links: {total_links}")
+
+    def walk_outline(items, depth=0):
+        for item in items:
+            if isinstance(item, list):
+                if depth < 2:
+                    walk_outline(item, depth + 1)
+            else:
+                try:
+                    pg_idx = reader.get_destination_page_number(item) + 1
+                    print(f"  {'  ' * depth}p.{pg_idx}  {item.title}")
+                except Exception:
+                    pass
+
+    if reader.outline:
+        print("Outline bookmarks:")
+        walk_outline(reader.outline)
+
+    targets = parse_pages(page_arg, total)
+    try:
+        import pypdfium2 as pdfium
+        pdf = pdfium.PdfDocument(str(pdf_path))
+        for p_num in targets:
+            page = pdf[p_num - 1]
+            bitmap = page.render(scale=scale)
+            pil_img = bitmap.to_pil()
+            out_file = out_dir / f"p{p_num:02d}.png"
+            pil_img.save(out_file)
+            print(f"Rendered: {out_file}")
+    except ImportError:
+        print("[Note] Install pypdfium2 + pillow (or run via uv --with pypdfium2 --with pillow) to render PNG previews.")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="跨平台核验 PDF 页数、书签大纲、可点击链接并渲染关键页 PNG")
+    ap.add_argument("pdf", help="PDF 文件路径")
+    ap.add_argument("--pages", default="auto", help="要渲染的页码，逗号分隔（如 1,2,5）或 auto（前 3 页 + 末页）或 all")
+    ap.add_argument("--out-dir", default="/tmp/pdf_inspect", help="PNG 输出目录（默认 /tmp/pdf_inspect）")
+    ap.add_argument("--scale", type=float, default=1.6, help="渲染倍率（默认 1.6）")
+    ap.add_argument("--backend", choices=("auto", "macos", "python"), default="auto", help="核验后端")
+    args = ap.parse_args()
+
+    pdf_path = Path(args.pdf).resolve()
+    out_dir = Path(args.out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    use_macos = (args.backend == "macos") or (
+        args.backend == "auto" and sys.platform == "darwin" and shutil.which("swift") is not None
+    )
+    if use_macos:
+        inspect_macos(pdf_path, out_dir, args.pages, args.scale)
+    else:
+        inspect_cross_platform(pdf_path, out_dir, args.pages, args.scale)
 
 
 if __name__ == "__main__":

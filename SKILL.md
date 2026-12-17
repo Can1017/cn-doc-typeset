@@ -12,79 +12,92 @@ description: >-
 
 # Chinese & Bilingual Clean Document Typesetting (`cn-doc-typeset`)
 
-Turn any clean Markdown file into an airy, publication-grade **PDF** (Pandoc → Typst) and synced **Word (`.docx`)** document. Works equally well for **ordinary documents** (tech proposals, memos, manuals, project summaries — no forced abstract, TOC, or references) and **long reports / academic papers** (optional Abstract, clickable TOC, Roman/Arabic dual pagination, GB/T 7714 references, and appendices).
+Turn any clean Markdown file into an airy, publication-grade **PDF** (Pandoc → Typst) and synced **Word (`.docx`)** document across **macOS, Windows, and Linux**. Works seamlessly for **ordinary documents** (tech proposals, design specs, memos, manuals — no forced abstract, cover, TOC, or references) as well as **long reports and academic papers** (optional cover page, Abstract, clickable TOC, Roman/Arabic dual pagination, GB/T 7714 references, and appendices).
 
-## Core Aesthetic & Layout Principles
+## Core Writing & Layout Principles
 
-1. **No textbook clutter**: Never wrap summaries, abstracts, or callouts in heavy colored background boxes; never draw decorative horizontal lines under section headings.
-2. **Airy, readable Chinese typography**: A4 page (`28 mm` top/bottom, `30 mm` left/right), `12 pt` Songti SC + Times New Roman body, Heiti SC headings, equivalent Word **1.5× line spacing** (`leading: 1.32em`, `spacing: 1.72em`), and unmistakable vertical gaps between consecutive headings and between headings and body prose.
-3. **True three-line tables**: Only 3 horizontal rules (`1.5 pt` top, `0.75 pt` header-bottom, `1.5 pt` bottom), pure white background, zero vertical or interior row lines. Column widths and alignments are auto-estimated from cell contents; short tables (< 9 rows) stay intact, while tall tables break cleanly across pages with repeating headers and bottom rules.
-4. **Adapt to the document — never force academic boilerplate**:
-   - **Ordinary doc / proposal / memo** (no `摘要` at top): Title + optional subtitle/author/date flows directly into body prose on Page 1 with continuous Arabic page numbers `1, 2, 3…`.
-   - **Academic / long report** (starts with `**摘　要**：...` or passes `--mode academic` / `--toc on`): Front matter uses uppercase Roman numerals (`I`, `II`…), body resets to Arabic `1, 2, 3…`, and `# 参考文献` / `# 附录` automatically receive hanging indent and clean page breaks.
+Read [writing_and_style_guide.md](./references/writing_and_style_guide.md) when drafting or polishing formal documents. Key non-negotiables:
+
+1. **Adapt to document type — never force academic boilerplate**:
+   - **Ordinary doc / proposal / memo** (no `摘要` at top): Title + optional subtitle/author/date flows straight into body prose on Page 1 with continuous Arabic pages `1, 2, 3…`.
+   - **Academic / formal report** (starts with `**摘　要**：...` or passes `--mode academic` / `--toc on`): Front matter uses uppercase Roman numerals (`I, II…`), body resets to Arabic `1, 2, 3…`, and `# 参考文献` / `# 附录` automatically receive hanging indent and clean page breaks.
+2. **No textbook clutter**: Never wrap abstracts or summaries in heavy shaded callout boxes; never draw horizontal lines under headings. Use GitHub-style alerts (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`, `> [!IMPORTANT]`, `> [!CAUTION]`) for restrained 2 pt left-bar callouts in technical docs.
+3. **Airy cross-platform typography**: A4 (`28 mm` T/B, `30 mm` L/R), cross-platform CJK/Latin font fallback (`Songti SC`/`SimSun`/`Noto Serif CJK` + `Times New Roman`, `Heiti SC`/`SimHei`/`Noto Sans CJK` headings), equivalent Word **1.5× line spacing** (`leading: 1.32em`, `spacing: 1.72em`), unmistakable heading gaps, and clean CJK–Latin spacing.
+4. **Publication-grade tables & figures**:
+   - **Tables**: Standard three-line tables (`1.5 pt` top, `0.75 pt` header-mid, `1.5 pt` bottom, pure white background, zero vertical/interior lines). Column widths and alignments are auto-estimated; short tables (< 9 rows) stay intact, tall tables break cleanly with repeating headers and bottom rules. Captions go above (`表 1　...`); notes go below (`注：...`).
+   - **Figures**: Captions go below (`图 1　...`); external figures cite source & page; self-drawn figures must be 300 DPI with legible ≥ 10 pt text. Explicit widths (`{width=70%}`) are respected and tall vertical figures are automatically capped at `175 mm` height so they never overflow a page.
+5. **Clean citations & code**: Keep inline citations concise (`[1]`, `[2, 3]`) and move verbose page numbers or repo file paths to footnotes (`[^fn1]`). Keep code lines ≤ 78 chars to prevent mid-statement wrapping.
 
 ## Workflow
 
 ### Step 1: Author Clean Markdown Source
 
-Use standard Markdown with optional YAML frontmatter:
+YAML frontmatter is completely optional; supported fields:
 
 ```markdown
 ---
 title: 文档主标题
 subtitle: 可选副标题
 author: 可选作者或团队
+org: 可选单位或课程名（用于封面页或元信息）
 date: 2026-12-18
-toc: false       # 可选：auto（默认）| true | false
-indent: 2em      # 可选：2em（中文叙事默认）| 0pt（现代技术文档无缩进）
-theme: black     # 可选：black（纯黑经典，默认）| slate（深灰蓝科技）
-header: true     # 可选：auto（默认多节自动开启）| true | false
+mode: auto       # auto（默认）| doc | academic
+cover: false     # true 生成独立正式封面页
+toc: auto        # auto | true | false
+numbering: false # true 自动多级章节编号（如 1.1）
+indent: 2em      # 2em（中文叙事默认）| 0pt（现代技术方案无缩进）
+theme: black     # black（纯黑正式，默认）| slate（深灰蓝科技风）
+highlight: auto  # auto（slate 开启、black 关闭）| true | false
+header: auto     # auto | true | false
 ---
 ```
 
-Authoring conventions that guarantee clean output:
-- Use `# ` / `## ` / `### ` for headings (avoid `---` decorative dividers).
-- Write equations with `$...$` and `$$...$$`. Keep long numbers or formulas in display math (`$$...$$`) rather than inline to avoid stretched Chinese justification.
-- Write table captions immediately above Markdown tables as `表 1　表格标题` (or `Table 1 ...`), and optional notes immediately below as `注：...`.
-- Write figure embeds as `![图 1　图题说明](figures/fig1.png)` (use 300 DPI PNGs with large, readable text).
-- Keep code lines under ~78 characters so code blocks never wrap mid-statement.
-- For academic papers with inline citations, keep body prose clean (`[1]`, `[2]`) and place verbose page numbers or repository paths in footnotes (`[^fn1]`).
+See [examples/tech_proposal.md](./examples/tech_proposal.md) and [examples/academic_report.md](./examples/academic_report.md) for ready-to-follow templates.
 
-### Step 2: Compile PDF and/or Word
+### Step 2: Locate Skill Directory & Compile PDF / Word
 
-Always ensure `~/.local/bin` is on `PATH` (where `uv` and `pandoc` live), then run [build_doc.py](./scripts/build_doc.py):
+Resolve the skill directory reliably across harnesses (Antigravity, Codex, Claude Code, Cursor):
 
 ```bash
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+SKILL_DIR=""
+for d in "$HOME/.gemini/config/skills/cn-doc-typeset" \
+         "$HOME/.codex/skills/cn-doc-typeset" \
+         "$HOME/.claude/skills/cn-doc-typeset" \
+         "$HOME/.agent-skills/cn-doc-typeset"; do
+  [ -f "$d/scripts/build_doc.py" ] && SKILL_DIR="$d" && break
+done
 
-# Ordinary document / tech proposal (auto-detected: no abstract, no forced TOC)
-uv run --with typst --with python-docx python3 \
-  "<skill-dir>/scripts/build_doc.py" report.md
+# 1) Ordinary technical proposal (auto mode=doc, slate theme, no indent, auto numbering)
+uv run --with typst --with python-docx python3 "$SKILL_DIR/scripts/build_doc.py" \
+  proposal.md --theme slate --indent 0pt --numbering on
 
-# Modern technical spec (no first-line indent, subtle slate accent, PDF only)
-uv run --with typst python3 \
-  "<skill-dir>/scripts/build_doc.py" spec.md \
-  --format pdf --indent 0pt --theme slate --toc on
+# 2) Formal course/academic report (auto mode=academic from 摘　要, clickable TOC + dynamic Word TOC)
+uv run --with typst --with python-docx python3 "$SKILL_DIR/scripts/build_doc.py" \
+  report.md --toc on
 
-# Academic paper / thesis (auto-detected from 摘　要, or force --mode academic --toc on)
-uv run --with typst --with python-docx python3 \
-  "<skill-dir>/scripts/build_doc.py" thesis.md --mode academic --toc on
+# 3) PDF-only with formal cover page
+uv run --with typst python3 "$SKILL_DIR/scripts/build_doc.py" \
+  spec.md --format pdf --cover on --toc on --theme slate --indent 0pt
 ```
 
-Replace `<skill-dir>` with the directory containing this `SKILL.md` (e.g., `~/.gemini/config/skills/cn-doc-typeset`).
+### Step 3: Mandatory Cross-Platform Visual Verification
 
-### Step 3: Mandatory Visual Verification (Never Skip on Final Delivery)
-
-Always inspect the compiled PDF before handing it to the user using [inspect_pdf.py](./scripts/inspect_pdf.py):
+Inspect every final PDF before delivering it to the user:
 
 ```bash
-python3 "<skill-dir>/scripts/inspect_pdf.py" report.pdf --pages auto --out-dir /tmp/pdf_inspect
+# macOS (native PDFKit, instant):
+python3 "$SKILL_DIR/scripts/inspect_pdf.py" report.pdf --pages auto --out-dir /tmp/pdf_inspect
+
+# Linux / Windows (automatic Python fallback):
+uv run --with pypdf --with pypdfium2 --with pillow python3 \
+  "$SKILL_DIR/scripts/inspect_pdf.py" report.pdf --pages auto --out-dir /tmp/pdf_inspect
 ```
 
-Then read the rendered PNGs (`p01.png`, TOC page, table/figure pages, last page) with your image-reading tool and check:
-1. Title / Abstract / Keywords (if present) fit cleanly on Page 1 with no orphaned trailing lines.
-2. TOC links count matches headings and no heading collides with body prose.
-3. Every table has clean 3-line borders, readable column widths, and zero text overlap or bottom-margin overflow.
-4. Code blocks have clean line breaks and figures are sharp with non-overlapping labels.
+Open the rendered PNG previews (`p01.png`, TOC page, table/figure pages, last page) with your image-reading tool and confirm:
+1. Title / Cover / Abstract + Keywords sit cleanly without orphaned trailing lines.
+2. TOC clickable links and outline bookmarks match headings and start body at Page `1`.
+3. Every table has clean three-line rules, sensible column widths, and zero row collisions.
+4. Figures, formulas, callouts, and code blocks have clean margins and zero awkward breaks.
 
-For detailed Typst / Pandoc Chinese typography pitfalls and tuning formulas, consult [typst_cn_pitfalls.md](./references/typst_cn_pitfalls.md).
+For Typst / Pandoc Chinese typography pitfalls and tuning details, see [typst_cn_pitfalls.md](./references/typst_cn_pitfalls.md).
