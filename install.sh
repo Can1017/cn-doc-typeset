@@ -2,7 +2,8 @@
 set -euo pipefail
 
 SKILL_NAME="cn-doc-typeset"
-SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
+skipped=0
+SRC_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 
 echo "Installing skill '${SKILL_NAME}' from: ${SRC_DIR}"
 
@@ -10,13 +11,15 @@ link_into() {
   local target_parent="$1"
   local label="$2"
   local target="${target_parent}/${SKILL_NAME}"
-  if [ "${SRC_DIR}" = "${target}" ]; then
+  if [[ -d "$target" && "$target" -ef "$SRC_DIR" ]]; then
     echo "  [OK] ${label}: canonical location (${target})"
     return
   fi
   mkdir -p "${target_parent}"
   if [ -L "${target}" ] || [ -e "${target}" ]; then
-    rm -rf "${target}"
+    echo "  [SKIP] ${label}: preserving existing path (${target})" >&2
+    skipped=1
+    return
   fi
   ln -s "${SRC_DIR}" "${target}"
   echo "  [LINKED] ${label}: ${target} -> ${SRC_DIR}"
@@ -46,4 +49,8 @@ command -v pandoc >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/pandoc" ] \
   && echo "  [OK] pandoc found" \
   || echo "  [WARN] pandoc not found — install via 'brew install pandoc' or place binary at ~/.local/bin/pandoc"
 
+if [ "$skipped" -ne 0 ]; then
+  echo "Existing installations were left untouched. Review the skipped paths above." >&2
+  exit 1
+fi
 echo "Done! Start a new session in your harness to use '${SKILL_NAME}'."

@@ -1,108 +1,50 @@
 ---
 name: cn-doc-typeset
 description: >-
-  Typeset clean, publication-grade Chinese and bilingual Markdown documents into
-  high-precision PDF (via Pandoc + Typst) and synced Word (.docx) files. Use
-  whenever the user wants to write, polish, format, or export any formal or
-  semi-formal document — including ordinary reports, technical proposals,
-  project memos, manuals, course reports, or academic theses — with clean
-  typography, 1.5x line spacing, standard three-line tables, LaTeX math,
-  high-res figures, optional clickable TOC, and visual page verification.
+  Draft and typeset Chinese or bilingual reports, handouts, proposals and papers
+  for delivery as PDF or editable Word from Markdown. Match the layout of an
+  explicitly selected Word or PDF example, or fill a DOCX form with named fields.
+  Use for formatted document deliverables, not ordinary chat rewrites.
 ---
 
-# Chinese & Bilingual Clean Document Typesetting (`cn-doc-typeset`)
+# 中文与双语文档排版
 
-Turn any clean Markdown file into an airy, publication-grade **PDF** (Pandoc → Typst) and synced **Word (`.docx`)** document across **macOS, Windows, and Linux**. Works seamlessly for **ordinary documents** (tech proposals, design specs, memos, manuals — no forced abstract, cover, TOC, or references) as well as **long reports and academic papers** (optional cover page, Abstract, clickable TOC, Roman/Arabic dual pagination, GB/T 7714 references, and appendices).
+从这份 SKILL.md 所在目录运行脚本，输入和输出可用绝对路径。保留用户原稿与参考文件。已有文件用作资料来源时，区分内容参考和格式参考。
 
-## Core Writing & Layout Principles
+## 选择工作方式
 
-Read [writing_and_style_guide.md](./references/writing_and_style_guide.md) when drafting or polishing formal documents. Key non-negotiables:
+1. **直接调用**。默认沿用内置排版，无需追问模板或自行查找范文。按文体选择预设，不强加封面、摘要或参考文献。
+2. **照范文排版**。用户明确要求参照现有 Word、DOTX 或文本型 PDF 的版式时使用 `--template`。可保存、预览、校正和复用 JSON 版式。先读 [模板操作说明](references/template_workflow.md)。
+3. **填写既有表单**。用户要求保留表单、校徽、页眉等原始结构时，检查占位符并按[固定表单说明](references/template_workflow.md#填写固定-word-表单)使用 fill_docx.py。别把普通范文原文带入新稿。
 
-1. **Adapt to document genre via presets (`--preset` / YAML `preset:`) — never force boilerplate**:
-   - `academic`（论文 / 课程报告，遵循 GB/T 7713.1）：pure black, Chinese 2-char indent (`2em`), Roman front matter + Arabic body pagination, clickable TOC, GB/T 7714 references.
-   - `tech`（技术方案 / 架构设计，遵循 IEEE/RFC 规范）：slate theme, block paragraphs (`indent: 0pt`), auto multi-level numbering, syntax highlighting.
-   - `notes`（课程讲义 / 学习手册）：slate theme, Chinese 2-char indent (`2em`), clickable TOC, syntax highlighting.
-   - `exam`（试卷 / 模拟卷 / 习题集）：pure black, `2em` indent, no TOC, clean header, pairs with `<!-- pagebreak -->` for separate answer keys.
-   - `memo`（普通备忘 / 短报告 / 速记卡）：slate theme, `2em` indent, no cover/TOC.
-   - Default (`auto` / omitted): Chinese 2-char first-line indent (`2em`) unless explicitly overridden (`indent: 0pt` or `preset: tech`).
-2. **Authoritative visual hierarchy & restrained callouts**: Never wrap abstracts or summaries in heavy boxes; never draw horizontal lines under headings. Use GitHub-style alerts (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`, `> [!IMPORTANT]`, `> [!CAUTION]`) rendered with a crisp `2.5 pt` colored left bar plus an ultra-subtle pastel tint (GitHub Primer / Springer technical box palette) synced across PDF and Word.
-3. **Airy cross-platform typography & stepped spacing**: A4 (`28 mm` T/B, `30 mm` L/R), cross-platform CJK/Latin font fallback (`Songti SC`/`SimSun`/`Noto Serif CJK` + `Times New Roman`, `Heiti SC`/`SimHei`/`Noto Sans CJK` headings), equivalent Word **1.5× line spacing** (`leading: 1.30em`), generous TOC breathing room, and clearly stepped vertical whitespace (`H1 36/18 pt > H2 26/13 pt > H3 20/10 pt > body paragraph spacing`).
-4. **Publication-grade tables & figures**:
-   - **Tables**: Standard three-line tables (`1.5 pt` top, `0.75 pt` header-mid, `1.5 pt` bottom, pure white background, zero vertical/interior lines). Column widths and alignments are auto-estimated; short tables (< 9 rows) stay intact, tall tables break cleanly with repeating headers and bottom rules. Captions go above (`表 1　...`); notes go below (`注：...`).
-   - **Figures**: Captions go below (`图 1　...`); external figures cite source & page; self-drawn figures must be 300 DPI with legible ≥ 10 pt text. Explicit widths (`{width=70%}`) are respected and tall vertical figures are automatically capped at `175 mm` height so they never overflow a page.
-5. **Clean citations, page breaks & code**: Keep inline citations concise (`[1]`, `[2, 3]`) and move verbose page numbers or repo file paths to footnotes (`[^fn1]`). Keep code lines ≤ 78 chars to prevent mid-statement wrapping; short code blocks (≤ 18 lines) stay intact without mid-block page splits. Use standalone `<!-- pagebreak -->` (or `\newpage`) for clean cross-format page breaks in both PDF and Word.
+## 编写与导出
 
-## Workflow
+撰写正式文稿时参考[写作指南](references/writing_and_style_guide.md)。已有原稿只按请求改动。用 Markdown 表示层级、列表、脚注、管道表格和 LaTeX 数学公式。图注置下、表题置上。代码使用带语言的围栏，提示框使用 GitHub 风格的 NOTE、TIP、IMPORTANT、WARNING、CAUTION，显式分页用单独一行 `<!-- pagebreak -->`。参考[技术方案](examples/tech_proposal.md)和[学术报告](examples/academic_report.md)。
 
-### Step 1: Author Clean Markdown Source
+| 预设 | 默认用途与格式 |
+|---|---|
+| auto | 按摘要判断文体，普通中文正文首行缩进两字 |
+| academic | 学术报告，黑色、目录、前置页和正文独立编号 |
+| tech | 技术文档，蓝灰标题、顶格正文、章节编号、代码高亮 |
+| notes | 讲义，目录、代码高亮、彩色提示框 |
+| exam | 试卷，黑色、无目录，题目与答案可显式分页 |
+| memo | 备忘与速记，简短、无目录 |
 
-YAML frontmatter is completely optional; supported fields:
-
-```markdown
----
-title: 文档主标题
-subtitle: 可选副标题
-author: 可选作者或团队
-org: 可选单位或课程名（用于封面页或元信息）
-date: 2026-12-18
-preset: auto     # auto（默认）| academic | tech | notes | exam | memo
-mode: auto       # auto | doc | academic
-cover: false     # true 生成独立正式封面页
-toc: auto        # auto | true | false
-numbering: false # true 自动多级章节编号（如 1.1）
-indent: auto     # auto（中文默认 2em，tech 预设 0pt）| 2em | 0pt
-theme: auto      # auto | black（纯黑正式）| slate（深灰蓝科技风）
-highlight: auto  # auto | true | false
-header: auto     # auto | true | false
----
-```
-
-See [examples/tech_proposal.md](./examples/tech_proposal.md) and [examples/academic_report.md](./examples/academic_report.md) for ready-to-follow templates.
-
-### Step 2: Locate Skill Directory & Compile PDF / Word
-
-Resolve the skill directory reliably across harnesses (Antigravity, Codex, Claude Code, Cursor):
+需要 Pandoc 与 uv。默认生成 PDF 和 DOCX，同一输出基名会替换旧结果。只需一种格式可用 `--format pdf` 或 `--format docx`。用 `--help` 查完整参数。Markdown 可选元数据包括 title、subtitle、org、author、date、preset、mode、theme、indent、toc、cover、header、numbering、highlight。开关在文稿中用 true 或 false，命令行用 on 或 off。
 
 ```bash
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-SKILL_DIR=""
-for d in "$HOME/.gemini/config/skills/cn-doc-typeset" \
-         "$HOME/.codex/skills/cn-doc-typeset" \
-         "$HOME/.claude/skills/cn-doc-typeset" \
-         "$HOME/.agent-skills/cn-doc-typeset"; do
-  [ -f "$d/scripts/build_doc.py" ] && SKILL_DIR="$d" && break
-done
-
-# 1) Ordinary technical proposal (auto mode=doc, slate theme, no indent, auto numbering)
-uv run --with typst --with python-docx python3 "$SKILL_DIR/scripts/build_doc.py" \
-  proposal.md --theme slate --indent 0pt --numbering on
-
-# 2) Formal course/academic report (auto mode=academic from 摘　要, clickable TOC + dynamic Word TOC)
-uv run --with typst --with python-docx python3 "$SKILL_DIR/scripts/build_doc.py" \
-  report.md --toc on
-
-# 3) PDF-only with formal cover page
-uv run --with typst python3 "$SKILL_DIR/scripts/build_doc.py" \
-  spec.md --format pdf --cover on --toc on --theme slate --indent 0pt
+uv run --with typst --with python-docx python scripts/build_doc.py draft.md -o result
+uv run --with typst --with python-docx python scripts/build_doc.py report.md --preset academic --cover on --toc on -o report-formatted
 ```
 
-### Step 3: Mandatory Cross-Platform Visual Verification
+默认 PDF 由 Typst 生成。Word 使用原生多级列表、目录及页码域，打开时请求更新域。阅读器不刷新域时目录页码可能为空。需要缓存实际页码时加 `--refresh-toc`。要求 PDF 与 Word 走同一个分页引擎时用 `--pdf-engine libreoffice`。两种功能都需 PATH 中的 soffice 和额外的 `--with pymupdf`。确认本机中文字体可用，LibreOffice 与 Microsoft Word 仍可能有排版差异。
 
-Inspect every final PDF before delivering it to the user:
+## 交付前检查
+
+对最终 PDF 做逐页扫描，打开渲染图检查标题、首尾页、目录页码和跳转、表格、图注、代码、公式及提示的分页和缺字情况。自动提示需要人工判断。需要时用 `--pages all` 或 `--pages 2,5`。Word 排版前后自动核对正文公式、图片、表格、脚注和外链。需要交付 Word 时还要渲染检查，尤其关注分节和字体替代。
 
 ```bash
-# macOS (native PDFKit, instant):
-python3 "$SKILL_DIR/scripts/inspect_pdf.py" report.pdf --pages auto --out-dir /tmp/pdf_inspect
-
-# Linux / Windows (automatic Python fallback):
-uv run --with pypdf --with pypdfium2 --with pillow python3 \
-  "$SKILL_DIR/scripts/inspect_pdf.py" report.pdf --pages auto --out-dir /tmp/pdf_inspect
+uv run --with pymupdf --with pypdf --with pypdfium2 --with pillow python scripts/inspect_pdf.py result.pdf --report check.json --out-dir previews
 ```
 
-Open the rendered PNG previews (`p01.png`, TOC page, table/figure pages, last page) with your image-reading tool and confirm:
-1. Title / Cover / Abstract + Keywords sit cleanly without orphaned trailing lines.
-2. TOC clickable links and outline bookmarks match headings and start body at Page `1`.
-3. Every table has clean three-line rules, sensible column widths, and zero row collisions.
-4. Figures, formulas, callouts, and code blocks have clean margins and zero awkward breaks.
-
-For Typst / Pandoc Chinese typography pitfalls and tuning details, see [typst_cn_pitfalls.md](./references/typst_cn_pitfalls.md).
+遇到编译与断行问题时查看 [Typst 中文排版说明](references/typst_cn_pitfalls.md)。说明无法验证的部分和重要的模板回退项。

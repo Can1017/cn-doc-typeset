@@ -24,6 +24,7 @@ r"""
 
 from __future__ import annotations
 import argparse
+import json
 import os
 import re
 import shutil
@@ -166,6 +167,8 @@ def resolve_options(
         raw_ind = str(pdef["indent"])
     else:
         raw_ind = "2em"
+    if not re.fullmatch(r"(?:off|false|no|0|(?:\d+(?:\.\d+)?|\.\d+)(?:pt|em|mm|cm|in))",raw_ind,re.I):
+        raise ValueError("无效的首行缩进，请提供 0pt 或 2em 等长度")
     first_indent = "0pt" if raw_ind.lower() in ("0", "0pt", "off", "false", "no") else raw_ind
 
     # toc
@@ -265,7 +268,15 @@ def parse_frontmatter(md_text: str) -> Tuple[Dict[str, str], str]:
     for line in m.group(1).splitlines():
         if ":" in line and not line.strip().startswith("#"):
             k, v = line.split(":", 1)
-            meta[k.strip().lower()] = v.strip().strip('"').strip("'")
+            value = v.strip()
+            if value.startswith(('"', "'")):
+                # Keep hashes inside a quoted scalar, drop comments after it.
+                end = value.rfind(value[0])
+                if end > 0:
+                    value = value[1:end]
+            else:
+                value = re.split(r"\s+#", value, maxsplit=1)[0].rstrip()
+            meta[k.strip().lower()] = value
     return meta, md_text[m.end():]
 
 
@@ -282,6 +293,10 @@ def bool_opt(val: Optional[str], default: Optional[bool] = None) -> Optional[boo
 
 def escape_typst_str(s: str) -> str:
     return s.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def typ_literal(text):
+    return "#" + json.dumps(text, ensure_ascii=False)
 
 
 def preprocess_admonitions_md(md_text: str) -> str:
@@ -548,7 +563,8 @@ def build_pdf(
     highlight_opt: str = "auto",
     margin_tb: float = 28.0,
     margin_lr: float = 30.0,
-) -> Dict[str, str]:
+    layout=None,
+) -> None:
     import typst
 
     pandoc_bin = find_pandoc()
@@ -570,7 +586,7 @@ def build_pdf(
     strip_first_h1_in_typ = False
     if not doc_title:
         h1_matches = list(re.finditer(r"^#\s+(.+)$", md_no_fm, re.M))
-        if len(h1_matches) == 1 and not re.match(r"^\d+[\s　.]", h1_matches[0].group(1).strip()):
+        if len(h1_matches) == 1 and not pre_heading_md.strip() and not re.match(r"^\d+[\s　.]", h1_matches[0].group(1).strip()):
             doc_title = h1_matches[0].group(1).strip()
             strip_first_h1_in_typ = True
         else:
@@ -604,6 +620,36 @@ def build_pdf(
     # Authoritative paragraph rhythm: indented Chinese prose uses compact inter-paragraph spacing
     # (indentation already signals paragraph boundaries); unindented tech prose uses wider spacing.
     par_spacing = "1.42em" if first_indent != "0pt" else "1.68em"
+
+    profile = layout or {}
+    page = profile.get("page", {})
+    page_typ = 'paper: "a4"' if not page else f'width: {page["width"]}mm, height: {page["height"]}mm'
+    margins = (f"left: {margin_lr}mm, right: {margin_lr}mm, top: {margin_tb}mm, bottom: {margin_tb}mm"
+               if not page else ", ".join(f"{k}: {page[k]}mm" for k in ("left","right","top","bottom")))
+    body_style = profile.get("body", {})
+    leading = "1.30em"
+    text_edges = ""
+    if "line" in body_style:
+        size = body_style.get("pt",12)
+        height = body_style["line"] if body_style["exact"] else body_style["line"] * size * 1.2
+        # Set explicit font edges so baseline distances do not depend on cap height.
+        text_edges = "top-edge: 0.8em, bottom-edge: -0.2em,"
+        leading = f"{max(0, height-size):.3f}pt"
+    if "before" in body_style or "after" in body_style:
+        space = max(body_style.get("before", 0),body_style.get("after", 0))
+        par_spacing = f"({leading} + {space}pt)"
+    if "indent" in body_style:
+        first_indent = str(body_style["indent"])+"pt"
+    justify = "true" if body_style.get("align","both")=="both" else "false"
+    title_align = profile.get("title",{}).get("align","center")
+    if title_align == "both":
+        title_align = "left"
+
+    def text_format(role, faces, size, weight, color):
+        if not profile.get(role):
+            return f'font: {faces}, size: {size}, weight: "{weight}", fill: {color}'
+        from layout_template import typ_text
+        return typ_text(profile[role], faces, size, weight, color)
 
     preprocessed_md = preprocess_admonitions_md(md_text)
 
@@ -693,11 +739,11 @@ def build_pdf(
     if use_cover:
         cover_meta_rows = []
         if doc_org:
-            cover_meta_rows.append(f'  [#text(weight: "bold")[单位 / 课程：]], [{escape_typst_str(doc_org)}],')
+            cover_meta_rows.append(f'  [#text(weight: "bold")[单位 / 课程：]], [{typ_literal(doc_org)}],')
         if doc_author:
-            cover_meta_rows.append(f'  [#text(weight: "bold")[作　　者：]], [{escape_typst_str(doc_author)}],')
+            cover_meta_rows.append(f'  [#text(weight: "bold")[作　　者：]], [{typ_literal(doc_author)}],')
         if doc_date:
-            cover_meta_rows.append(f'  [#text(weight: "bold")[日　　期：]], [{escape_typst_str(doc_date)}],')
+            cover_meta_rows.append(f'  [#text(weight: "bold")[日　　期：]], [{typ_literal(doc_date)}],')
         cover_meta_grid = (
             f"""
 #v(72pt)
@@ -715,7 +761,7 @@ def build_pdf(
         )
         cover_title_size = "22pt" if _visual_len(doc_title) >= 28 else "25pt"
         cover_sub_typ = (
-            f'#v(14pt)\n    #text(font: {BODY_FONTS}, size: 15pt, fill: rgb("#333333"))[{escape_typst_str(doc_sub)}]'
+            f'#v(14pt)\n    #text(font: {BODY_FONTS}, size: 15pt, fill: rgb("#333333"))[{typ_literal(doc_sub)}]'
             if doc_sub
             else ""
         )
@@ -724,7 +770,7 @@ def build_pdf(
   #set par(first-line-indent: 0pt, justify: false, leading: 1.2em)
   #align(center)[
     #v(24pt)
-    #text(font: {HEADING_FONTS}, size: {cover_title_size}, weight: "bold", fill: {accent})[{escape_typst_str(doc_title)}]
+    #text(font: {HEADING_FONTS}, size: {cover_title_size}, weight: "bold", fill: {accent})[{typ_literal(doc_title)}]
     {cover_sub_typ}
   ]
   {cover_meta_grid}
@@ -738,12 +784,12 @@ def build_pdf(
     title_vlen = _visual_len(doc_title)
     doc_title_size = "18pt" if title_vlen >= 38 else ("20pt" if title_vlen >= 32 else "22pt")
     title_sub_typ = (
-        f'#v(8pt)\n  #text(font: {BODY_FONTS}, size: 14pt, fill: black)[{escape_typst_str(doc_sub)}]'
+        f'#v(8pt)\n  #text({text_format("subtitle", BODY_FONTS, "14pt", "regular", "black")})[{typ_literal(doc_sub)}]'
         if doc_sub
         else ""
     )
     title_meta_typ = (
-        f'#v(8pt)\n  #text(font: {BODY_FONTS}, size: 11.5pt, fill: rgb("#444444"))[{escape_typst_str(meta_line)}]'
+        f'#v(8pt)\n  #text(font: {BODY_FONTS}, size: 11.5pt, fill: rgb("#444444"))[{typ_literal(meta_line)}]'
         if meta_line
         else ""
     )
@@ -751,10 +797,10 @@ def build_pdf(
         ""
         if use_cover
         else f"""
-#v(6pt)
-#align(center)[
+#v({profile.get("title",{}).get("before",6)}pt)
+#align({title_align})[
   #set par(first-line-indent: 0pt, justify: false)
-  #text(font: {HEADING_FONTS}, size: {doc_title_size}, weight: "bold", fill: {accent})[{escape_typst_str(doc_title)}]
+  #text({text_format("title", HEADING_FONTS, doc_title_size, "bold", accent)})[{typ_literal(doc_title)}]
   {title_sub_typ}
   {title_meta_typ}
 ]
@@ -765,7 +811,7 @@ def build_pdf(
         f"""
     set text(size: 9.5pt, fill: rgb("#333333"))
     align(center)[
-      {escape_typst_str(doc_title)}
+      {typ_literal(doc_title)}
       #v(-6pt)
       #line(length: 100%, stroke: 0.5pt + {accent})
     ]
@@ -826,8 +872,8 @@ def build_pdf(
         body_flow = f"""
 {cover_block_typ}
 #set page(
-  paper: "a4",
-  margin: (left: {margin_lr}mm, right: {margin_lr}mm, top: {margin_tb}mm, bottom: {margin_tb}mm),
+  {page_typ},
+  margin: ({margins}),
   header: context {{
     if counter(page).get().first() > 1 {{
       {header_block}
@@ -845,14 +891,14 @@ def build_pdf(
 #counter(page).update(1)
 {heading_num_rule}
 #set par(
-  justify: true,
-  leading: 1.30em,
+  justify: {justify},
+  leading: {leading},
   spacing: {par_spacing},
   first-line-indent: (amount: {first_indent}, all: true),
 )
 #set page(
-  paper: "a4",
-  margin: (left: {margin_lr}mm, right: {margin_lr}mm, top: {margin_tb}mm, bottom: {margin_tb}mm),
+  {page_typ},
+  margin: ({margins}),
   header: {{
     {header_block}
   }},
@@ -869,8 +915,8 @@ def build_pdf(
 {cover_block_typ}
 {heading_num_rule}
 #set page(
-  paper: "a4",
-  margin: (left: {margin_lr}mm, right: {margin_lr}mm, top: {margin_tb}mm, bottom: {margin_tb}mm),
+  {page_typ},
+  margin: ({margins}),
   header: context {{
     if counter(page).get().first() > 1 {{
       {header_block}
@@ -883,7 +929,7 @@ def build_pdf(
 )
 
 {title_block_typ}
-{'' if use_cover else '#v(14pt)'}
+{'' if use_cover else '#v(' + str(profile.get("title",{}).get("after",14)) + 'pt)'}
 
 {main_typ}
 """
@@ -892,40 +938,39 @@ def build_pdf(
 #set document(title: "{escape_typst_str(doc_title)}")
 
 #set text(
-  font: {BODY_FONTS},
-  size: 12pt,
-  fill: black,
+  {text_format("body", BODY_FONTS, "12pt", "regular", "black")},
+  {text_edges}
   lang: "zh",
 )
 
 #set par(
-  justify: true,
-  leading: 1.30em,
+  justify: {justify},
+  leading: {leading},
   spacing: {par_spacing},
   first-line-indent: (amount: {first_indent}, all: true),
 )
 
 // Headings: authoritative stepped hierarchy (H1 > H2 > H3 > body paragraph) with strong Law of Proximity
 #show heading.where(level: 1): it => {{
-  set text(font: {HEADING_FONTS}, size: 16pt, weight: "bold", fill: {accent})
+  set text({text_format("h1", HEADING_FONTS, "16pt", "bold", accent)})
   set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
-  block(above: 36pt, below: 18pt, sticky: true, width: 100%)[
+  block(above: {profile.get("h1",{}).get("before",36)}pt, below: {profile.get("h1",{}).get("after",18)}pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
   ]
 }}
 
 #show heading.where(level: 2): it => {{
-  set text(font: {HEADING_FONTS}, size: 14pt, weight: "bold", fill: {accent})
+  set text({text_format("h2", HEADING_FONTS, "14pt", "bold", accent)})
   set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
-  block(above: 26pt, below: 13pt, sticky: true, width: 100%)[
+  block(above: {profile.get("h2",{}).get("before",26)}pt, below: {profile.get("h2",{}).get("after",13)}pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
   ]
 }}
 
 #show heading.where(level: 3): it => {{
-  set text(font: {HEADING_FONTS}, size: 12.5pt, weight: "bold", fill: {accent})
+  set text({text_format("h3", HEADING_FONTS, "12.5pt", "bold", accent)})
   set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
-  block(above: 20pt, below: 10pt, sticky: true, width: 100%)[
+  block(above: {profile.get("h3",{}).get("before",20)}pt, below: {profile.get("h3",{}).get("after",10)}pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
   ]
 }}
@@ -984,11 +1029,11 @@ def build_pdf(
   )[#it.body]
 }}
 
-// Clean Code Blocks (keep short snippets <= 18 lines intact on one page; allow long scripts to break)
+// Clean Code Blocks (keep short snippets <= 24 lines intact on one page; allow long scripts to break)
 #show raw.where(block: true): it => {{
   set text(font: {CODE_FONTS}, size: 8.6pt, fill: black)
   set par(first-line-indent: 0pt, leading: 0.78em, justify: false)
-  let is-long = it.text.split("\\n").len() > 18
+  let is-long = it.text.split("\\n").len() > 24
   block(
     breakable: is-long,
     above: 10pt,
@@ -1022,9 +1067,12 @@ def build_pdf(
 {body_flow}
 """
 
-    tmp_typ = input_md.parent / f".tmp_{output_pdf.stem}.typ"
+    source = tempfile.NamedTemporaryFile(dir=input_md.parent, prefix=".tmp_", suffix=".typ",
+                                         mode="w", encoding="utf-8", delete=False)
+    tmp_typ = Path(source.name)
     try:
-        tmp_typ.write_text(full_typ, encoding="utf-8")
+        with source:
+            source.write(full_typ)
         pdf_bytes = typst.compile(str(tmp_typ), root=str(input_md.parent))
         output_pdf.write_bytes(pdf_bytes)
     finally:
@@ -1037,41 +1085,6 @@ def build_pdf(
         f"numbering={use_numbering}, indent={first_indent}, theme={eff_theme}, highlight={use_highlight})"
     )
 
-    # Extract outline page numbers (cross-platform: macOS PDFKit or pypdf fallback)
-    page_map: Dict[str, str] = {}
-    if sys.platform == "darwin":
-        try:
-            swift_code = f"""
-import PDFKit
-import Foundation
-let url = URL(fileURLWithPath: "{output_pdf}")
-if let doc = PDFDocument(url: url), let root = doc.outlineRoot {{
-    func walk(_ node: PDFOutline) {{
-        for i in 0..<node.numberOfChildren {{
-            if let c = node.child(at: i) {{
-                if let label = c.label, let dest = c.destination, let page = dest.page {{
-                    let idx = doc.index(for: page) + 1
-                    print("\\(idx)\\t\\(label)")
-                }}
-                walk(c)
-            }}
-        }}
-    }}
-    walk(root)
-}}
-"""
-            res = subprocess.run(["swift", "-e", swift_code], capture_output=True, text=True, check=True)
-            entries = []
-            for ln in res.stdout.splitlines():
-                if "\t" in ln:
-                    pg_s, lbl = ln.split("\t", 1)
-                    entries.append((int(pg_s), lbl.strip()))
-            front_pages = (entries[0][0] - 1) if (entries and (has_abstract or use_toc or use_cover)) else 0
-            for pg_i, lbl in entries:
-                page_map[lbl] = str(max(1, pg_i - front_pages))
-        except Exception:
-            pass
-    return page_map
 
 
 # ---------------------------------------------------------------------------
@@ -1090,8 +1103,12 @@ def build_docx(
     theme: str = "auto",
     margin_tb: float = 28.0,
     margin_lr: float = 30.0,
-    page_map: Optional[Dict[str, str]] = None,
+    layout=None,
+    numbering_opt: str = "auto",
+    cover_opt: str = "auto",
+    highlight_opt: str = "auto",
 ):
+    import word_layout
     from docx import Document
     from docx.enum.style import WD_STYLE_TYPE as T
     from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT as VA
@@ -1122,11 +1139,15 @@ def build_docx(
         indent_opt=indent_opt,
         header_opt=header_opt,
         theme_opt=theme,
+        numbering_opt=numbering_opt, cover_opt=cover_opt, highlight_opt=highlight_opt,
     )
     eff_theme = str(opts["theme"])
     use_toc = bool(opts["toc"])
     use_header = bool(opts["header"])
-    indent_pt = 0 if str(opts["indent"]) == "0pt" else 24
+    indent = str(opts["indent"]).lower()
+    unit = indent[-2:]
+    body_pt = (layout or {}).get("body", {}).get("pt", 12)
+    indent_pt = float(indent[:-2]) * {"pt": 1, "em": body_pt, "mm": 72/25.4, "cm": 72/2.54, "in": 72}[unit]
 
     BLACK = "000000"
     ACCENT = "1E3A5F" if eff_theme == "slate" else BLACK
@@ -1258,15 +1279,27 @@ def build_docx(
                 "--from=markdown+tex_math_dollars+footnotes+pipe_tables+implicit_figures+fenced_code_blocks+link_attributes",
                 "--to=docx",
                 f"--resource-path={input_md.parent}",
-                "--syntax-highlighting=none",
+                *([] if opts["highlight"] else ["--syntax-highlighting=none"]),
                 "-o",
                 str(raw_docx),
             ],
             check=True,
         )
         d = Document(raw_docx)
+        # Pandoc may add a second table of contents from YAML toc: true.
+        # Keep only the native field generated below.
+        for item in d.element.body.xpath("./w:sdt"):
+            if any((t.text or "").strip().startswith("TOC ") for t in item.iter(qn("w:instrText"))):
+                d.element.body.remove(item)
+        original = word_layout.inventory(d)
+        if not meta.get("title"):
+            primary = [p for p in d.paragraphs if p.style.name == "Heading 1"]
+            if len(primary) == 1 and not re.match(r"^\d+[\s　.]", primary[0].text) and primary[0]._p is d.element.body[0]:
+                primary[0].style = "Title"
+                doc_title = primary[0].text or input_md.stem
 
-    printable_mm = 210.0 - 2 * margin_lr
+    page = (layout or {}).get("page")
+    printable_mm = page["width"] - page["left"] - page["right"] if page else 210.0 - 2 * margin_lr
     sec0 = d.sections[0]
     sec0.page_width = Mm(210)
     sec0.page_height = Mm(297)
@@ -1298,7 +1331,7 @@ def build_docx(
             u = cfg_style(nm, 12.0, line_mult=1.5, before=0, after=para_after_pt, color=BLACK)
             u.paragraph_format.alignment = A.JUSTIFY
             u.paragraph_format.first_line_indent = Pt(indent_pt)
-            if indent_pt == 24:
+            if indent == "2em":
                 ppr_u = u.element.get_or_add_pPr()
                 ind_el = ppr_u.find(qn("w:ind"))
                 if ind_el is not None:
@@ -1320,25 +1353,36 @@ def build_docx(
 
     headings_for_toc: List[Tuple[int, str, str]] = []
     first_h1 = None
-    bm_id = 100
-    for p in d.paragraphs:
-        sn = p.style.name
-        if sn in ("Heading 1", "Heading 2", "Heading 3"):
-            lvl = int(sn.split()[-1])
-            txt = p.text.strip()
-            bm_name = f"_Toc_{bm_id}"
-            ppr = p._p.find(qn("w:pPr"))
-            b_start = new_el("bookmarkStart", id=str(bm_id), name=bm_name)
-            b_end = new_el("bookmarkEnd", id=str(bm_id))
-            if ppr is not None:
-                ppr.addnext(b_start)
-            else:
-                p._p.insert(0, b_start)
-            p._p.append(b_end)
-            bm_id += 1
-            headings_for_toc.append((lvl, txt, bm_name))
-            if first_h1 is None and lvl == 1:
-                first_h1 = p
+    bm_id = max([99] + [int(n.get(qn("w:id"))) for n in d.element.xpath("//w:bookmarkStart")]) + 1
+    for p, lvl, txt in word_layout.headings(d, opts["numbering"]):
+        bm_name = f"_Toc_{bm_id}"
+        ppr = p._p.find(qn("w:pPr"))
+        b_start = new_el("bookmarkStart", id=str(bm_id), name=bm_name)
+        b_end = new_el("bookmarkEnd", id=str(bm_id))
+        if ppr is not None:
+            ppr.addnext(b_start)
+        else:
+            p._p.insert(0, b_start)
+        p._p.append(b_end)
+        bm_id += 1
+        headings_for_toc.append((lvl, txt, bm_name))
+        if first_h1 is None:
+            first_h1 = p
+
+    def remove_prefix(p, pattern):
+        # Only remove marker characters. Replacing Paragraph.text drops OMML,
+        # bookmarks, hyperlinks and character formatting.
+        nodes = p._p.xpath("./w:r/w:t")
+        match = re.match(pattern, "".join(n.text or "" for n in nodes))
+        if match:
+            left = match.end()
+            for n in nodes:
+                text = n.text or ""
+                n.text = text[left:]
+                left -= len(text)
+                if left <= 0:
+                    break
+        return match
 
     for p in list(d.paragraphs[:8]):
         txt = p.text.strip()
@@ -1350,10 +1394,7 @@ def build_docx(
             abs_h = insert_para_before(p, "摘　　要", style="Center Heading Custom")
             abs_h.alignment = A.CENTER
             abs_h.paragraph_format.first_line_indent = Pt(0)
-            cleaned = re.sub(r"^摘[\s　]*要[：:]\s*", "", txt)
-            p.text = ""
-            r_abs = p.add_run(cleaned)
-            set_font(r_abs, 12.0, ch=CH_BODY, color=BLACK)
+            remove_prefix(p, r"^\s*摘[\s　]*要[：:]\s*")
             p.style = "Normal"
             p.alignment = A.JUSTIFY
             p.paragraph_format.first_line_indent = Pt(indent_pt)
@@ -1425,13 +1466,16 @@ def build_docx(
                 r_tab.append(make_rpr(sz, ch=ch, color=GRAY_HDR))
                 r_tab.append(OxmlElement("w:tab"))
                 hl.append(r_tab)
+                tp._p.append(hl)
 
-                pg_str = (page_map.get(title_text, "·") if page_map else "·")
+                # Native PAGEREF fields are resolved by the Word layout engine.
+                # Typst and Word can have different page breaks.
+                pg_str = ""
                 for fk in ("begin", "instr", "separate", "val", "end"):
                     rr = OxmlElement("w:r")
                     rr.append(make_rpr(sz, ch=CH_BODY, bold=bld, color=BLACK))
                     if fk == "begin":
-                        rr.append(new_el("fldChar", fldCharType="begin"))
+                        rr.append(new_el("fldChar", fldCharType="begin", dirty="true"))
                     elif fk == "instr":
                         ins = OxmlElement("w:instrText")
                         ins.set(qn("xml:space"), "preserve")
@@ -1445,8 +1489,7 @@ def build_docx(
                         rr.append(tv)
                     else:
                         rr.append(new_el("fldChar", fldCharType="end"))
-                    hl.append(rr)
-                tp._p.append(hl)
+                    tp._p.append(rr)
 
             p_close = insert_para_before(first_h1, "", style="Normal")
             p_close.paragraph_format.first_line_indent = Pt(0)
@@ -1481,7 +1524,7 @@ def build_docx(
     # Style body paragraphs
     in_refs = False
     target_img_emu = int(Mm(printable_mm * 0.96))
-    max_img_h_emu = int(Mm(175.0))
+    max_img_h_emu = int(Mm(min(175.0, page["height"]-page["top"]-page["bottom"]-15) if page else 175.0))
     for p in list(d.paragraphs):
         txt = p.text.strip()
         sn = p.style.name
@@ -1496,13 +1539,12 @@ def build_docx(
             r_br.append(new_el("br", type="page"))
             p._p.append(r_br)
             continue
-        adm_m = re.match(r"^ADMONITIONTAG(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\s+([\s\S]+)$", txt)
+        adm_m = remove_prefix(p, r"^\s*ADMONITIONTAG(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\s*")
         if adm_m:
-            kind, body_txt = adm_m.group(1), adm_m.group(2)
+            kind = adm_m.group(1)
             label, _, _, hex_col, fill_hex = ADMONITION_META.get(
                 kind, ("注", "", "", "475569", "F8FAFC")
             )
-            p.text = ""
             p.style = "Normal"
             p.alignment = A.JUSTIFY
             pf.first_line_indent = Pt(0)
@@ -1515,8 +1557,11 @@ def build_docx(
             set_para_border(p, left={"sz": 20, "space": 10, "color": hex_col})
             r_lbl = p.add_run(f"{label}：")
             set_font(r_lbl, 11.0, ch=CH_HEAD, bold=True, color=hex_col)
-            r_body = p.add_run(body_txt)
-            set_font(r_body, 11.0, ch=CH_BODY, color="1F2937")
+            p._p.insert(1 if p._p.pPr is not None else 0, r_lbl._r)
+            for run in p.runs:
+                if run._r is not r_lbl._r:
+                    set_font(run, 11.0, ch=CH_BODY, color="1F2937",
+                             bold=run.bold, italic=run.italic)
             continue
         if sn == "Heading 1":
             in_refs = (txt == "参考文献")
@@ -1549,7 +1594,7 @@ def build_docx(
             for extent in p._p.xpath(".//wp:extent"):
                 cx, cy = int(extent.get("cx", "0")), int(extent.get("cy", "0"))
                 if cx > 0 and cy > 0:
-                    scale = min(target_img_emu / cx, max_img_h_emu / cy, 1.0) if cx > target_img_emu or cy > max_img_h_emu else min(target_img_emu / cx, max_img_h_emu / cy)
+                    scale = min(target_img_emu / cx, max_img_h_emu / cy, 1.0)
                     new_cx, new_cy = int(cx * scale), int(cy * scale)
                     extent.set("cx", str(new_cx))
                     extent.set("cy", str(new_cy))
@@ -1572,6 +1617,7 @@ def build_docx(
         if sn == "Source Code":
             pf.first_line_indent = Pt(0)
             pf.alignment = A.LEFT
+            pf.keep_together = len(txt.splitlines()) <= 24
             ppr = p._p.get_or_add_pPr()
             ppr.append(new_el("shd", val="clear", color="auto", fill=CODE_BG))
             set_para_border(p, top={"sz": 6, "space": 4, "color": GRAY_RULE}, bottom={"sz": 6, "space": 4, "color": GRAY_RULE})
@@ -1593,6 +1639,8 @@ def build_docx(
             col_scores.append(max(6.0, p85 ** 0.78))
         tot = sum(col_scores) or 1.0
         widths = [printable_mm * s / tot for s in col_scores]
+        for column,width in zip(tbl.columns,widths):
+            column.width=Mm(width)
         tblpr = tbl._tbl.tblPr
         for old in tblpr.xpath("./w:tblBorders"):
             tblpr.remove(old)
@@ -1614,11 +1662,23 @@ def build_docx(
                 set_cell_borders(cell, top=top_b, bottom=bot_b)
                 for p in cell.paragraphs:
                     p.style = "Table item"
+                    if nrows < 9 and i+1 < nrows:
+                        p.paragraph_format.keep_with_next = True
                     p.paragraph_format.first_line_indent = Pt(0)
                     for r in p.runs:
                         set_font(r, 9.8, ch=CH_HEAD if i == 0 else CH_BODY,
                                  bold=(i == 0 or bool(r.bold)), color=ACCENT if i == 0 else BLACK)
 
+    if opts["cover"]:
+        word_layout.cover(d, doc_title, meta.get("org") or meta.get("organization") or meta.get("course"))
+    if use_toc:
+        word_layout.refresh_on_open(d)
+    sec0 = d.sections[-1]
+    sec0.header.is_linked_to_previous = False
+    sec0.footer.is_linked_to_previous = False
+    set_section_pgnum(sec0, fmt="decimal", start=1)
+    if len(d.sections) > 1:
+        sec0.different_first_page_header_footer = False
     if use_header:
         hp = sec0.header.paragraphs[0]
         hp.alignment = A.CENTER
@@ -1627,15 +1687,29 @@ def build_docx(
         hr = hp.add_run(doc_title)
         set_font(hr, 9.5, ch=CH_BODY, color=GRAY_HDR)
 
-    fp = sec0.footer.paragraphs[0]
-    fp.alignment = A.CENTER
-    fp.paragraph_format.first_line_indent = Pt(0)
-    add_page_field(fp)
+    for section in list(d.sections)[int(bool(opts["cover"])):]:
+        section.footer.is_linked_to_previous = False
+        footers = [section.footer]
+        if section.different_first_page_header_footer:
+            section.first_page_footer.is_linked_to_previous = False
+            footers.append(section.first_page_footer)
+        for footer in footers:
+            fp = footer.paragraphs[0]
+            fp.alignment = A.CENTER
+            fp.paragraph_format.first_line_indent = Pt(0)
+            add_page_field(fp)
 
     for el in d.element.xpath("//w:footnotePr/w:numRestart"):
         el.set(qn("w:val"), "continuous")
 
     d.core_properties.title = doc_title
+    if layout:
+        from layout_template import apply_word
+        apply_word(d, layout, page)
+    result = word_layout.inventory(d)
+    changed = [key for key in original if result[key] != original[key]]
+    if changed:
+        raise ValueError("Word 排版前后内容不一致，已取消写入 " + ", ".join(changed))
     d.save(output_docx)
     print(f"[DOCX] Built: {output_docx}")
 
@@ -1646,7 +1720,7 @@ def build_docx(
 
 def main():
     ap = argparse.ArgumentParser(description="通用中文/双语规范文档排版引擎（Markdown → PDF + DOCX）")
-    ap.add_argument("input", help="输入 Markdown 文件路径")
+    ap.add_argument("input", nargs="?", help="输入 Markdown 文件路径")
     ap.add_argument("-o", "--output", help="输出文件路径（不含扩展名或含 .pdf/.docx；默认同目录同名）")
     ap.add_argument("--format", choices=("pdf", "docx", "both"), default="both", help="导出格式（默认 both）")
     ap.add_argument("--preset", choices=("auto", "academic", "tech", "notes", "exam", "memo"), default="auto",
@@ -1662,12 +1736,32 @@ def main():
     ap.add_argument("--theme", choices=("auto", "black", "slate"), default="auto", help="配色主题：auto、black（纯黑经典）或 slate（深灰蓝科技）")
     ap.add_argument("--margin-tb", type=float, default=28.0, help="上下页边距 mm（默认 28）")
     ap.add_argument("--margin-lr", type=float, default=30.0, help="左右页边距 mm（默认 30）")
+    ap.add_argument("--template", type=Path, help="仅提取并应用版式（.docx/.dotx/文本型 .pdf）")
+    ap.add_argument("--save-layout", metavar="@NAME",help="将 --template 提取的版式另存为 @名称 或 JSON 文件")
+    ap.add_argument("--list-templates",action="store_true",help="列出本地版式库")
+    ap.add_argument("--preview",type=Path,metavar="FILE.png",help="只预览首页，不写正式文档")
+    ap.add_argument("--refresh-toc", action="store_true", help="用 LibreOffice 实际分页回填 Word 目录")
+    ap.add_argument("--pdf-engine", choices=("typst","libreoffice"),default="typst",help="默认 Typst，也可从生成的 Word 导出")
     args = ap.parse_args()
+    from layout_template import library, reference, extract, save_layout
+    if args.list_templates:
+        print(library())
+        for path in sorted(library().glob("*.json")):
+            print("@"+path.stem)
+        return
+    if not args.input:
+        ap.error("请指定 Markdown 原稿")
+    if args.save_layout and not args.template:
+        ap.error("保存版式需要 --template")
+    if args.preview and (args.preview.suffix.lower()!=".png" or args.format=="docx"):
+        ap.error("--preview 需要 PNG 路径及 PDF 输出模式")
 
     in_md = Path(args.input).resolve()
-    if not in_md.exists():
+    if not in_md.is_file():
         raise SystemExit(f"输入文件不存在: {in_md}")
 
+    if args.preview and (args.preview.resolve() == in_md or args.preview.is_symlink()):
+        ap.error("请使用独立的预览文件路径")
     if args.output:
         out_base = Path(args.output).resolve()
         out_pdf = out_base.with_suffix(".pdf")
@@ -1676,24 +1770,63 @@ def main():
         out_pdf = in_md.with_suffix(".pdf")
         out_docx = in_md.with_suffix(".docx")
 
-    pmap: Dict[str, str] = {}
-    if args.format in ("pdf", "both"):
-        pmap = build_pdf(
-            in_md, out_pdf,
-            preset=args.preset, mode=args.mode, toc_opt=args.toc, indent_opt=args.indent,
-            header_opt=args.header, theme=args.theme,
-            numbering_opt=args.numbering, cover_opt=args.cover,
-            highlight_opt=args.highlight,
-            margin_tb=args.margin_tb, margin_lr=args.margin_lr,
-        )
-    if args.format in ("docx", "both"):
-        build_docx(
-            in_md, out_docx,
-            preset=args.preset, mode=args.mode, toc_opt=args.toc, indent_opt=args.indent,
-            header_opt=args.header, theme=args.theme,
-            margin_tb=args.margin_tb, margin_lr=args.margin_lr,
-            page_map=pmap,
-        )
+    if in_md in (out_docx.resolve(),out_pdf.resolve()):
+        ap.error("输出路径与输入文件冲突")
+    layout = None
+    if args.template:
+        from zipfile import BadZipFile
+        from xml.etree.ElementTree import ParseError
+        try:
+            ref = reference(args.template).resolve()
+            if ref in (out_pdf.resolve(),out_docx.resolve()):
+                ap.error("参考模板与输出文件不能重名，请指定另一个 -o")
+            if not ref.is_file():
+                ap.error(f"找不到参考模板 {ref}")
+            layout = extract(ref)
+            page = dict(width=210, height=297, left=args.margin_lr, right=args.margin_lr,
+                        top=args.margin_tb, bottom=args.margin_tb)
+            page.update(layout["page"])
+            if page["width"]-page["left"]-page["right"]<40 or page["height"]-page["top"]-page["bottom"]<40:
+                ap.error("模板可用版心小于 40 mm")
+            if args.save_layout:
+                save_layout(args.save_layout, layout)
+            layout["page"] = page
+        except (ValueError, OSError, BadZipFile, KeyError, ParseError) as e:
+            ap.error(f"无法使用模板 {e}")
+    options = dict(preset=args.preset, mode=args.mode, toc_opt=args.toc, indent_opt=args.indent,
+                   header_opt=args.header, theme=args.theme, numbering_opt=args.numbering,
+                   cover_opt=args.cover, highlight_opt=args.highlight, margin_tb=args.margin_tb,
+                   margin_lr=args.margin_lr, layout=layout)
+    with tempfile.TemporaryDirectory() as folder:
+        need_pdf = args.format in ("both","pdf")
+        keep_word = args.format in ("both","docx") and not args.preview
+        # Stage both formats so failed validation doesn't replace a previous output.
+        pdf = Path(folder)/"result.pdf"
+        docx = Path(folder)/"result.docx"
+        if keep_word or args.pdf_engine=="libreoffice":
+            build_docx(in_md, docx, **options)
+        from_word = need_pdf and args.pdf_engine=="libreoffice"
+        if from_word or (args.refresh_toc and keep_word):
+            from word_layout import render_with_toc
+            render_with_toc(docx,pdf if from_word else Path(folder)/"word.pdf")
+        if need_pdf and not from_word:
+            build_pdf(in_md, pdf, **options)
+        if args.preview:
+            import pymupdf
+            with pymupdf.open(pdf) as src:
+                src[0].get_pixmap(matrix=pymupdf.Matrix(1.7,1.7)).save(str(args.preview))
+                print(f"预览第 1 页，共 {len(src)} 页  {args.preview}")
+            return
+        for enabled,source,target in [(keep_word,docx,out_docx),(need_pdf,pdf,out_pdf)]:
+            if enabled:
+                with tempfile.NamedTemporaryFile(dir=target.parent,delete=False) as temp:
+                    staged = Path(temp.name)
+                try:
+                    shutil.copyfile(source, staged)
+                    staged.replace(target)
+                finally:
+                    staged.unlink(missing_ok=True)
+                print(f"已生成 {target}")
 
 
 if __name__ == "__main__":

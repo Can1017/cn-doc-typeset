@@ -83,8 +83,8 @@ def main():
         feat_md.write_text(
             "---\n"
             "title: 超长中文标题自动缩放测试用于避免末行出现一两个孤字\n"
-            "theme: slate\n"
-            "indent: 0pt\n"
+            "theme: slate # inline comment\n"
+            "indent: 0pt # inline comment\n"
             "---\n\n"
             "# 第一部分\n\n"
             "> [!TIP]\n"
@@ -107,6 +107,9 @@ def main():
         verify_docx(out4.with_suffix(".docx"), expect_toc=False)
         from docx import Document
         d4 = Document(str(out4.with_suffix(".docx")))
+        assert len(d4.element.xpath("//m:oMath")) == 1, "Lost math in DOCX tip"
+        assert any(p.text.startswith("提示：") and p._p.xpath(".//m:oMath")
+                   for p in d4.paragraphs), "Expected formula alongside tip label"
         brs = d4.element.xpath('//w:br[@w:type="page"]')
         assert len(brs) >= 1, "Expected explicit page break in DOCX!"
         print(f"  [OK] Cross-format pagebreak + relation subscript + admonitions verified ({len(brs)} DOCX page break)")

@@ -8,6 +8,8 @@ Cross-platform PDF inspection helper:
 
 from __future__ import annotations
 import argparse
+import json
+import math
 import shutil
 import subprocess
 import sys
@@ -19,7 +21,7 @@ def parse_pages(page_arg: str, total: int) -> List[int]:
     if page_arg == "all":
         return list(range(1, total + 1))
     if page_arg == "auto":
-        return sorted({p for p in (1, 2, 3, total) if 1 <= p <= total})
+        return list(range(1, total + 1))
     out = []
     for tok in page_arg.split(","):
         tok = tok.strip()
@@ -36,7 +38,7 @@ import PDFKit
 import AppKit
 import Foundation
 
-let url = URL(fileURLWithPath: "{pdf_path}")
+let url = URL(fileURLWithPath: CommandLine.arguments[1])
 guard let doc = PDFDocument(url: url) else {{
     fputs("ERROR: Cannot open PDF\\n", stderr)
     exit(1)
@@ -73,7 +75,7 @@ if let root = doc.outlineRoot {{
     walk(root, 0)
 }}
 
-let pageArg = "{page_arg}"
+let pageArg = CommandLine.arguments[2]
 var targets: [Int] = []
 if pageArg == "all" {{
     targets = Array(1...total)
@@ -100,13 +102,15 @@ for pNum in targets {{
     if let tiff = img.tiffRepresentation,
        let rep = NSBitmapImageRep(data: tiff),
        let png = rep.representation(using: .png, properties: [:]) {{
-        let out = "{out_dir}/p" + String(format: "%02d", pNum) + ".png"
+        let out = CommandLine.arguments[3] + "/p" + String(format: "%02d", pNum) + ".png"
         try! png.write(to: URL(fileURLWithPath: out))
         print("Rendered: \\(out)")
     }}
 }}
 """
-    subprocess.run(["swift", "-e", swift_code], check=True)
+    subprocess.run(
+        ["swift", "-e", swift_code, str(pdf_path), page_arg, str(out_dir)], check=True
+    )
 
 
 def inspect_cross_platform(pdf_path: Path, out_dir: Path, page_arg: str, scale: float):
@@ -150,6 +154,7 @@ def inspect_cross_platform(pdf_path: Path, out_dir: Path, page_arg: str, scale: 
     targets = parse_pages(page_arg, total)
     try:
         import pypdfium2 as pdfium
+
         pdf = pdfium.PdfDocument(str(pdf_path))
         for p_num in targets:
             page = pdf[p_num - 1]
@@ -159,29 +164,83 @@ def inspect_cross_platform(pdf_path: Path, out_dir: Path, page_arg: str, scale: 
             pil_img.save(out_file)
             print(f"Rendered: {out_file}")
     except ImportError:
-        print("[Note] Install pypdfium2 + pillow (or run via uv --with pypdfium2 --with pillow) to render PNG previews.")
+        print(
+            "[Note] Install pypdfium2 + pillow (or run via uv --with pypdfium2 --with pillow) to render PNG previews."
+        )
 
 
 def main():
-    ap = argparse.ArgumentParser(description="跨平台核验 PDF 页数、书签大纲、可点击链接并渲染关键页 PNG")
+    ap = argparse.ArgumentParser(
+        description="跨平台核验 PDF 页数、书签大纲、可点击链接并渲染关键页 PNG"
+    )
     ap.add_argument("pdf", help="PDF 文件路径")
-    ap.add_argument("--pages", default="auto", help="要渲染的页码，逗号分隔（如 1,2,5）或 auto（前 3 页 + 末页）或 all")
-    ap.add_argument("--out-dir", default="/tmp/pdf_inspect", help="PNG 输出目录（默认 /tmp/pdf_inspect）")
+    ap.add_argument(
+        "--pages",
+        default="auto",
+        help="要渲染的页码，逗号分隔（如 1,2,5）或 auto（全页扫描后选择重点页）或 all",
+    )
+    ap.add_argument(
+        "--out-dir",
+        default="/tmp/pdf_inspect",
+        help="PNG 输出目录（默认 /tmp/pdf_inspect）",
+    )
     ap.add_argument("--scale", type=float, default=1.6, help="渲染倍率（默认 1.6）")
-    ap.add_argument("--backend", choices=("auto", "macos", "python"), default="auto", help="核验后端")
+    ap.add_argument(
+        "--backend",
+        choices=("auto", "macos", "python"),
+        default="auto",
+        help="核验后端",
+    )
+    ap.add_argument("--report", type=Path, help="保存全页检查报告 JSON")
+    ap.add_argument("--strict", action="store_true", help="发现待复查项时返回退出码 2")
     args = ap.parse_args()
+    if not math.isfinite(args.scale) or args.scale <= 0:
+        ap.error("请提供正数渲染倍率")
 
     pdf_path = Path(args.pdf).resolve()
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    flagged = []
+    if args.pages == "auto" or args.report or args.strict:
+        from pdf_audit import audit
+
+        try:
+            result = audit(pdf_path)
+        except ImportError:
+            if args.report or args.strict:
+                ap.error("生成报告或严格检查请安装 pymupdf")
+            print("未安装 pymupdf，将渲染所有页供人工复查")
+            args.pages = "all"
+        else:
+            for row in result["pages"]:
+                if row["warnings"]:
+                    flagged.append(row["page"])
+                    print(f"第 {row['page']} 页待检查", "、".join(row["warnings"]))
+            if args.pages == "auto":
+                args.pages = ",".join(map(str, result["preview"]))
+            if args.report:
+                if (
+                    args.report.suffix.lower() != ".json"
+                    or args.report.resolve() == pdf_path
+                ):
+                    ap.error("请指定 JSON 报告路径")
+                args.report.write_text(
+                    json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+
     use_macos = (args.backend == "macos") or (
-        args.backend == "auto" and sys.platform == "darwin" and shutil.which("swift") is not None
+        args.backend == "auto"
+        and sys.platform == "darwin"
+        and shutil.which("swift") is not None
     )
     if use_macos:
         inspect_macos(pdf_path, out_dir, args.pages, args.scale)
     else:
         inspect_cross_platform(pdf_path, out_dir, args.pages, args.scale)
+
+    if flagged and args.strict:
+        raise SystemExit(2)
 
 
 if __name__ == "__main__":
