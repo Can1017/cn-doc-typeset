@@ -1,0 +1,1186 @@
+#!/usr/bin/env python3
+r"""
+通用中文/双语规范文档排版引擎（Markdown → 高精度 Typst PDF + 同步 Word .docx）
+
+同时适配两类常见文档场景（默认自动识别，也可通过 YAML frontmatter 或 CLI 参数覆盖）：
+  1. 通用文档 / 技术方案 / 调研备忘 / 项目汇报（无摘要时自动启用）：
+     - 标题（可选副标题、作者与日期）直接衔接正文，不强加摘要页、不强加目录、不强加参考文献/附录
+     - 阿拉伯数字连续页码（1, 2, 3…），支持无缩进现代风或首行缩进 2 字符风
+  2. 长篇报告 / 课程论文 / 学位论文（检测到“摘要”或开启 --mode academic 时自动启用）：
+     - 摘要与关键词独立成前置页（大写罗马页码 I），可点击目录（II…），正文自第 1 章重置阿拉伯页码 1 起
+     - 自动支持 GB/T 7714 悬挂缩进参考文献与附录分页
+
+排版核心规范：
+  - A4 页面（默认上下 28 mm、左右 30 mm），等效 Word 标准 1.5 倍行距，标题之间与标题—正文间距清晰
+  - 无课本底纹框、无章节标题下装饰横线
+  - 全自动标准三线表（顶 1.5 pt、栏目线 0.75 pt、底 1.5 pt，无竖线、纯白底）：
+    自动按单元格视觉宽度估算列宽、自动对齐数值列与文本列；短表完整不拆页，长表跨页自动重复表头与三线
+  - 支持 LaTeX 公式（行内/行间）、高清插图题注、简洁代码块、连续脚注与可点击 PDF/Word 目录
+
+依赖：
+  - pandoc（自动在 PATH 与 ~/.local/bin/pandoc 查找）
+  - Python 包：typst（PDF）、python-docx（DOCX），推荐使用 `uv run --with typst --with python-docx python3 ...`
+"""
+
+from __future__ import annotations
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+
+# ---------------------------------------------------------------------------
+# Tool discovery & Frontmatter parsing
+# ---------------------------------------------------------------------------
+
+def find_pandoc() -> str:
+    candidates = [
+        os.environ.get("PANDOC_BIN"),
+        str(Path.home() / ".local" / "bin" / "pandoc"),
+        shutil.which("pandoc"),
+        "/opt/homebrew/bin/pandoc",
+        "/usr/local/bin/pandoc",
+    ]
+    for c in candidates:
+        if c and Path(c).exists():
+            return str(c)
+    raise SystemExit(
+        "未找到 pandoc。请安装至 ~/.local/bin/pandoc 或系统 PATH（如 brew install pandoc），"
+        "或通过环境变量 PANDOC_BIN 指定路径。"
+    )
+
+
+def parse_frontmatter(md_text: str) -> Tuple[Dict[str, str], str]:
+    """Extract simple YAML frontmatter key: value pairs without external PyYAML dependency."""
+    meta: Dict[str, str] = {}
+    if not md_text.startswith("---"):
+        return meta, md_text
+    m = re.match(r"^---\s*\n([\s\S]*?)\n---\s*\n?", md_text)
+    if not m:
+        return meta, md_text
+    for line in m.group(1).splitlines():
+        if ":" in line and not line.strip().startswith("#"):
+            k, v = line.split(":", 1)
+            meta[k.strip().lower()] = v.strip().strip('"').strip("'")
+    return meta, md_text[m.end():]
+
+
+def bool_opt(val: Optional[str], default: Optional[bool] = None) -> Optional[bool]:
+    if val is None:
+        return default
+    s = str(val).strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def escape_typst_str(s: str) -> str:
+    return s.replace("\\", "\\\\").replace('"', '\\"')
+
+
+# ---------------------------------------------------------------------------
+# Universal Smart Three-Line Table Formatter (Typst)
+# ---------------------------------------------------------------------------
+
+def _visual_len(cell_typ: str) -> int:
+    """Estimate visual display width (CJK = 2, ASCII = 1) ignoring Typst markup."""
+    s = re.sub(r"#(?:strong|emph|text|raw)\[([^\]]*)\]", r"\1", cell_typ)
+    s = re.sub(r"\$[^$]*\$", "XXXXXX", s)
+    s = re.sub(r"#footnote\[[^\]]*\]", "", s)
+    s = re.sub(r"[\[\]`*]", "", s).strip()
+    width = 0
+    for ch in s:
+        width += 2 if ord(ch) > 127 else 1
+    return max(width, 2)
+
+
+def _is_numeric_cell(cell_typ: str) -> bool:
+    s = re.sub(r"#(?:strong|emph)\[([^\]]*)\]", r"\1", cell_typ)
+    s = re.sub(r"[\[\]`$,，%×x~～\-–—±+.<>=≥≤≈/\s()（）a-zA-Z秒时天倍个次条项项块层]", "", s)
+    return len(s) > 0 and all(ch.isdigit() for ch in s)
+
+
+def _extract_bracket_cells(row_str: str) -> List[str]:
+    """Split a Typst table row like `[a], [b], [c],` into balanced `[...]` cells."""
+    cells: List[str] = []
+    i = 0
+    n = len(row_str)
+    while i < n:
+        if row_str[i] == "[":
+            depth = 1
+            j = i + 1
+            while j < n and depth > 0:
+                if row_str[j] == "\\":
+                    j += 2
+                    continue
+                if row_str[j] == "[":
+                    depth += 1
+                elif row_str[j] == "]":
+                    depth -= 1
+                j += 1
+            cells.append(row_str[i + 1 : j - 1])
+            i = j
+        else:
+            i += 1
+    return cells
+
+
+def format_typst_tables(typ_src: str, accent_color: str = "black") -> str:
+    """
+    Convert all Pandoc-emitted #table(...) blocks into clean academic three-line tables:
+      - Auto-estimates balanced proportional column widths from actual cell content
+      - Preserves explicit Markdown alignments; sets `auto` columns intelligently (left for prose,
+        center/right for short tags & numeric columns)
+      - Short tables (< 9 data rows) stay unbreakable; tall tables (>= 9 data rows) break cleanly
+        across pages with repeating top/header/bottom three-line rules.
+    """
+    def _transform(m: re.Match) -> str:
+        blk = m.group(0)
+
+        # Parse header cells & data rows
+        hdr_m = re.search(r"table\.header\(([^\n]+)\),", blk)
+        hdr_cells = _extract_bracket_cells(hdr_m.group(1)) if hdr_m else []
+
+        data_lines = [
+            ln for ln in blk.splitlines()
+            if re.match(r"^\s*\[", ln) and "table.header" not in ln
+        ]
+        rows = [_extract_bracket_cells(ln) for ln in data_lines]
+        ncols = len(hdr_cells) or (len(rows[0]) if rows else 0)
+
+        if ncols >= 2:
+            # 1) Proportional column widths based on 85th-percentile cell display width
+            col_scores: List[float] = []
+            for c in range(ncols):
+                lens = []
+                if c < len(hdr_cells):
+                    lens.append(_visual_len(hdr_cells[c]) * 1.15)
+                for r in rows:
+                    if c < len(r):
+                        lens.append(float(_visual_len(r[c])))
+                lens.sort()
+                p85 = lens[min(len(lens) - 1, int(len(lens) * 0.85))] if lens else 8.0
+                # Dampen extreme long columns slightly with sqrt blend so narrow cols stay readable
+                score = max(6.0, p85 ** 0.78)
+                col_scores.append(score)
+
+            total = sum(col_scores) or 1.0
+            pcts = [s / total * 100.0 for s in col_scores]
+            # Clamp min/max width cleanly and renormalize to 100%
+            min_w = max(9.0, 50.0 / ncols)
+            max_w = 68.0 if ncols == 2 else (52.0 if ncols == 3 else 44.0)
+            pcts = [max(min_w, min(max_w, p)) for p in pcts]
+            norm = sum(pcts)
+            pcts = [round(p / norm * 100.0, 1) for p in pcts]
+            pcts[-1] = round(100.0 - sum(pcts[:-1]), 1)
+            col_spec = "(" + ", ".join(f"{p:.1f}%" for p in pcts) + ")"
+            blk = re.sub(r"columns:\s*(?:\([^)]+\)|\d+),", f"columns: {col_spec},", blk, count=1)
+
+            # 2) Smart alignment for columns Pandoc left as `auto`
+            align_m = re.search(r"align:\s*\(([^)]+)\),", blk)
+            if align_m:
+                raw_aligns = [a.strip() for a in align_m.group(1).split(",") if a.strip()]
+                new_aligns = []
+                for c in range(ncols):
+                    cur = raw_aligns[c] if c < len(raw_aligns) else "auto"
+                    if cur != "auto":
+                        new_aligns.append(cur)
+                        continue
+                    col_vals = [r[c] for r in rows if c < len(r)]
+                    if not col_vals:
+                        new_aligns.append("left")
+                        continue
+                    avg_w = sum(_visual_len(v) for v in col_vals) / len(col_vals)
+                    num_ratio = sum(1 for v in col_vals if _is_numeric_cell(v)) / len(col_vals)
+                    if num_ratio >= 0.7 and c > 0:
+                        new_aligns.append("right")
+                    elif avg_w <= 8.0 and c > 0:
+                        new_aligns.append("center")
+                    else:
+                        new_aligns.append("left")
+                align_spec = "(" + ", ".join(new_aligns) + ",)"
+                blk = re.sub(r"align:\s*\([^)]+\),", f"align: {align_spec},", blk, count=1)
+
+        # 3) Standard pure three-line rules (1.5pt top, 0.75pt header-mid, 1.5pt bottom)
+        blk = re.sub(
+            r"table\.header\(([^\n]+)\),\n\s*table\.hline\(\),",
+            f"table.header(\n      table.hline(stroke: 1.5pt + {accent_color}),\n      \\1\n      table.hline(stroke: 0.75pt + {accent_color}),\n    ),",
+            blk,
+            count=1,
+        )
+
+        # 4) Short tables (< 9 data rows) stay intact; tall tables break cleanly with repeating footer line
+        is_tall = len(rows) >= 9
+        if is_tall:
+            blk = re.sub(
+                r"\n  \)$",
+                f"\n    table.footer(table.hline(stroke: 1.5pt + {accent_color})),\n  )",
+                blk,
+                count=1,
+            )
+            return blk
+        else:
+            blk = re.sub(
+                r"\n  \)$",
+                f"\n    table.hline(stroke: 1.5pt + {accent_color}),\n  )",
+                blk,
+                count=1,
+            )
+            return f"#block(breakable: false, width: 100%)[{blk}]"
+
+    return re.sub(r"#table\([\s\S]*?\n  \)", _transform, typ_src)
+
+
+# ---------------------------------------------------------------------------
+# PDF Builder (Pandoc -> Typst -> PDF)
+# ---------------------------------------------------------------------------
+
+def build_pdf(
+    input_md: Path,
+    output_pdf: Path,
+    *,
+    mode: str = "auto",
+    toc_opt: str = "auto",
+    indent_opt: str = "auto",
+    header_opt: str = "auto",
+    theme: str = "black",
+    margin_tb: float = 28.0,
+    margin_lr: float = 30.0,
+) -> Dict[str, str]:
+    import typst
+
+    pandoc_bin = find_pandoc()
+    md_text = input_md.read_text(encoding="utf-8")
+    meta, md_no_fm = parse_frontmatter(md_text)
+
+    # Resolve options (CLI overrides YAML frontmatter, which overrides smart auto-detection)
+    doc_title = meta.get("title", "").strip()
+    doc_sub = meta.get("subtitle", "").strip()
+    doc_author = meta.get("author", "").strip()
+    doc_date = meta.get("date", "").strip()
+
+    # Detect whether document begins with an Abstract block before first heading
+    first_heading_m = re.search(r"^#\s+", md_no_fm, re.M)
+    pre_heading_md = md_no_fm[: first_heading_m.start()] if first_heading_m else ""
+    has_abstract = bool(re.search(r"^\s*(?:\*\*)?摘[\s　]*要(?:\*\*)?[：:]", pre_heading_md, re.M))
+
+    # Effective mode
+    eff_mode = meta.get("mode", mode) if mode == "auto" else mode
+    if eff_mode == "auto":
+        eff_mode = "academic" if has_abstract else "doc"
+
+    # Heading count to decide auto TOC
+    heading_count = len(re.findall(r"^#{1,3}\s+", md_no_fm, re.M))
+    fm_toc = bool_opt(meta.get("toc"))
+    if toc_opt != "auto":
+        use_toc = (toc_opt == "on")
+    elif fm_toc is not None:
+        use_toc = fm_toc
+    else:
+        use_toc = has_abstract or (eff_mode == "academic" and heading_count >= 5)
+
+    # First-line indent (default: 2em for academic/Chinese prose, 0pt if user opts out)
+    fm_indent = meta.get("indent")
+    if indent_opt != "auto":
+        first_indent = "0pt" if indent_opt in ("0", "0pt", "off", "false") else indent_opt
+    elif fm_indent is not None:
+        first_indent = "0pt" if fm_indent.lower() in ("0", "0pt", "false", "no", "off") else fm_indent
+    else:
+        first_indent = "2em"
+
+    # Running header (default: on when multi-section document has a title)
+    fm_header = bool_opt(meta.get("header"))
+    if header_opt != "auto":
+        use_header = (header_opt == "on")
+    elif fm_header is not None:
+        use_header = fm_header
+    else:
+        use_header = bool(doc_title) and (heading_count >= 2 or eff_mode == "academic")
+
+    eff_theme = meta.get("theme", theme) if theme == "black" else theme
+    accent = 'rgb("#1E3A5F")' if eff_theme == "slate" else "black"
+
+    # If no YAML title, check if first H1 is a standalone document title (followed by H2s, no numbered H1s)
+    strip_first_h1_in_typ = False
+    if not doc_title:
+        h1_matches = list(re.finditer(r"^#\s+(.+)$", md_no_fm, re.M))
+        if len(h1_matches) == 1 and not re.match(r"^\d+[\s　.]", h1_matches[0].group(1).strip()):
+            doc_title = h1_matches[0].group(1).strip()
+            strip_first_h1_in_typ = True
+        else:
+            doc_title = input_md.stem
+
+    with tempfile.TemporaryDirectory() as folder:
+        body_typ = Path(folder) / "body.typ"
+        subprocess.run(
+            [
+                pandoc_bin,
+                str(input_md),
+                "--from=markdown+tex_math_dollars+footnotes+pipe_tables+implicit_figures+fenced_code_blocks",
+                "--to=typst",
+                "--wrap=none",
+                "--syntax-highlighting=none",
+                "-o",
+                str(body_typ),
+            ],
+            check=True,
+        )
+        raw_typ = body_typ.read_text(encoding="utf-8")
+
+    # Strip horizontal rules that Pandoc emits from `---`
+    raw_typ = raw_typ.replace("#horizontalrule", "")
+
+    # If we promoted the lone H1 into the document title, strip that duplicate H1 line from body
+    if strip_first_h1_in_typ:
+        raw_typ = re.sub(r"^=\s+.+\n(?:<[^>]+>\n)?", "", raw_typ, count=1, flags=re.M)
+
+    # Split Abstract + Keywords frontmatter when present
+    abs_body = ""
+    kw_block = ""
+    main_typ = raw_typ
+    if has_abstract:
+        first_h1_typ = re.search(r"^=\s+", raw_typ, re.M)
+        if first_h1_typ:
+            preface_typ = raw_typ[: first_h1_typ.start()].strip()
+            main_typ = raw_typ[first_h1_typ.start() :]
+            parts = [x.strip() for x in preface_typ.split("\n\n") if x.strip()]
+            if parts:
+                abs_body = re.sub(r"^(?:#strong\[)?摘[\s　]*要(?:\])?[：:]\s*", "", parts[0])
+            if len(parts) > 1:
+                kw_block = "\n\n".join(parts[1:])
+
+    # Optional academic References & Appendix styling (only activates if present in document!)
+    main_typ = re.sub(
+        r"\n=\s+参考文献\b",
+        f'\n#pagebreak()\n= 参考文献\n#set par(first-line-indent: 0pt, hanging-indent: 2.2em, leading: 1.0em, spacing: 1.15em)\n#set text(size: 10.5pt)\n',
+        main_typ,
+    )
+    main_typ = re.sub(
+        r"\n=\s+附录\b",
+        f'\n#pagebreak()\n#set par(first-line-indent: (amount: {first_indent}, all: true), hanging-indent: 0pt, leading: 1.32em, spacing: 1.72em)\n#set text(size: 12pt)\n= 附录',
+        main_typ,
+    )
+
+    # Style numbered table captions (supports "表 1　...", "表 B.1　...", "#strong[表 1 ...]", "Table 1 ...")
+    # Only strip trailing ']' when the line actually began with '#strong[' (preserve trailing '#footnote[...]'!)
+    def _wrap_table_caption(m: re.Match) -> str:
+        inner = m.group(1) or m.group(2)
+        return (
+            f'#block(sticky: true, above: 16pt, below: 8pt, width: 100%)'
+            f'[#set par(first-line-indent: 0pt, justify: false)\n'
+            f'#align(center)[#text(font: ("Times New Roman", "Heiti SC", "Hiragino Sans GB"), '
+            f'weight: "bold", size: 10.5pt, fill: {accent})[{inner}]]]'
+        )
+
+    main_typ = re.sub(
+        r"^(?:#strong\[((?:表\s*(?:[A-Z]\.)?\d+(?:\.\d+)?|Table\s+\d+(?:\.\d+)?)[\s　]+.+)\]|((?:表\s*(?:[A-Z]\.)?\d+(?:\.\d+)?|Table\s+\d+(?:\.\d+)?)[\s　]+.+))$",
+        _wrap_table_caption,
+        main_typ,
+        flags=re.M,
+    )
+
+    # Style table notes ("注：..." / "Note: ...") cleanly below tables
+    main_typ = re.sub(
+        r"^((?:注[：:]|Note:\s*).+)$",
+        r'#block(above: -6pt, below: 12pt, width: 100%)[#set par(first-line-indent: 0pt, leading: 0.9em, justify: true)\n#text(size: 9.5pt, fill: rgb("#222222"))[\1]]',
+        main_typ,
+        flags=re.M,
+    )
+
+    # Format all tables into pure three-line tables with auto column widths & alignment
+    main_typ = format_typst_tables(main_typ, accent_color=accent)
+
+    # Build meta subtitle/author/date lines
+    meta_line_parts = [x for x in (doc_author, doc_date) if x]
+    meta_line = "　　".join(meta_line_parts)
+
+    title_block_typ = f"""
+#v(6pt)
+#align(center)[
+  #set par(first-line-indent: 0pt, justify: false)
+  #text(font: ("Times New Roman", "Heiti SC", "Hiragino Sans GB"), size: 22pt, weight: "bold", fill: {accent})[{escape_typst_str(doc_title)}]
+  {f'#v(8pt)\n  #text(font: ("Times New Roman", "Songti SC", "Hiragino Sans GB"), size: 14pt, fill: black)[{escape_typst_str(doc_sub)}]' if doc_sub else ''}
+  {f'#v(8pt)\n  #text(font: ("Times New Roman", "Songti SC", "Hiragino Sans GB"), size: 11.5pt, fill: rgb("#444444"))[{escape_typst_str(meta_line)}]' if meta_line else ''}
+]
+"""
+
+    header_block = (
+        f"""
+    set text(size: 9.5pt, fill: rgb("#333333"))
+    align(center)[
+      {escape_typst_str(doc_title)}
+      #v(-6pt)
+      #line(length: 100%, stroke: 0.5pt + {accent})
+    ]
+"""
+        if use_header
+        else "none"
+    )
+
+    # Assemble document flow cleanly for BOTH academic (front matter + body) and general doc modes
+    if has_abstract or use_toc:
+        # Academic / Long-report mode: Roman front matter (if Abstract or TOC) -> Arabic body from 1
+        front_sections = title_block_typ
+        if has_abstract:
+            front_sections += f"""
+#v(20pt)
+#align(center)[
+  #set par(first-line-indent: 0pt, justify: false)
+  #text(font: ("Heiti SC", "Hiragino Sans GB"), size: 16pt, weight: "bold", fill: {accent})[摘　　要]
+]
+#v(10pt)
+
+{abs_body}
+
+{f'#v(10pt)\n#block(width: 100%)[#set par(first-line-indent: 0pt, leading: 1.28em, justify: true)\n{kw_block}]' if kw_block else ''}
+"""
+        if use_toc:
+            if has_abstract:
+                front_sections += "\n#pagebreak()\n"
+            else:
+                front_sections += "\n#v(18pt)\n"
+            front_sections += f"""
+#align(center)[
+  #set par(first-line-indent: 0pt, justify: false)
+  #text(font: ("Heiti SC", "Hiragino Sans GB"), size: 16pt, weight: "bold", fill: {accent})[目　　录]
+]
+#v(14pt)
+#show outline.entry.where(level: 1): it => {{
+  v(12pt, weak: true)
+  set text(font: ("Times New Roman", "Heiti SC", "Hiragino Sans GB"), weight: "bold", size: 11.5pt, fill: black)
+  it
+}}
+#show outline.entry.where(level: 2): it => {{
+  v(5pt, weak: true)
+  set text(font: ("Times New Roman", "Songti SC", "Hiragino Sans GB"), size: 11pt, fill: black)
+  it
+}}
+#show outline.entry.where(level: 3): it => {{
+  v(3pt, weak: true)
+  set text(font: ("Times New Roman", "Songti SC", "Hiragino Sans GB"), size: 10.5pt, fill: black)
+  it
+}}
+#set par(leading: 1.12em, spacing: 1.0em)
+#outline(title: none, depth: 3, indent: 1.5em)
+"""
+
+        body_flow = f"""
+#set page(
+  paper: "a4",
+  margin: (left: {margin_lr}mm, right: {margin_lr}mm, top: {margin_tb}mm, bottom: {margin_tb}mm),
+  header: context {{
+    if counter(page).get().first() > 1 {{
+      {header_block}
+    }}
+  }},
+  footer: context {{
+    set text(size: 10pt, fill: black)
+    align(center)[#counter(page).display("I")]
+  }},
+)
+
+{front_sections}
+
+#pagebreak()
+#counter(page).update(1)
+#set par(
+  justify: true,
+  leading: 1.32em,
+  spacing: 1.72em,
+  first-line-indent: (amount: {first_indent}, all: true),
+)
+#set page(
+  paper: "a4",
+  margin: (left: {margin_lr}mm, right: {margin_lr}mm, top: {margin_tb}mm, bottom: {margin_tb}mm),
+  header: {{
+    {header_block}
+  }},
+  footer: context {{
+    set text(size: 10pt, fill: black)
+    align(center)[#counter(page).display("1")]
+  }},
+)
+
+{main_typ}
+"""
+    else:
+        # Clean general document mode: Title + Body immediately on Page 1, continuous Arabic pages 1, 2, 3...
+        body_flow = f"""
+#set page(
+  paper: "a4",
+  margin: (left: {margin_lr}mm, right: {margin_lr}mm, top: {margin_tb}mm, bottom: {margin_tb}mm),
+  header: context {{
+    if counter(page).get().first() > 1 {{
+      {header_block}
+    }}
+  }},
+  footer: context {{
+    set text(size: 10pt, fill: black)
+    align(center)[#counter(page).display("1")]
+  }},
+)
+
+{title_block_typ}
+#v(14pt)
+
+{main_typ}
+"""
+
+    full_typ = f"""
+#set document(title: "{escape_typst_str(doc_title)}")
+
+#set text(
+  font: ("Times New Roman", "Songti SC", "Hiragino Sans GB"),
+  size: 12pt,
+  fill: black,
+  lang: "zh",
+)
+
+#set par(
+  justify: true,
+  leading: 1.32em,
+  spacing: 1.72em,
+  first-line-indent: (amount: {first_indent}, all: true),
+)
+
+// Headings: Heiti SC, clean hierarchy, zero underlines, clear breathing room
+#show heading.where(level: 1): it => {{
+  set text(font: ("Times New Roman", "Heiti SC", "Hiragino Sans GB"), size: 16pt, weight: "bold", fill: {accent})
+  set par(first-line-indent: 0pt, justify: false, leading: 1.0em)
+  block(above: 32pt, below: 22pt, sticky: true, width: 100%)[#it.body]
+}}
+
+#show heading.where(level: 2): it => {{
+  set text(font: ("Times New Roman", "Heiti SC", "Hiragino Sans GB"), size: 14pt, weight: "bold", fill: {accent})
+  set par(first-line-indent: 0pt, justify: false, leading: 1.0em)
+  block(above: 26pt, below: 18pt, sticky: true, width: 100%)[#it.body]
+}}
+
+#show heading.where(level: 3): it => {{
+  set text(font: ("Times New Roman", "Heiti SC", "Hiragino Sans GB"), size: 12.5pt, weight: "bold", fill: {accent})
+  set par(first-line-indent: 0pt, justify: false, leading: 1.0em)
+  block(above: 22pt, below: 16pt, sticky: true, width: 100%)[#it.body]
+}}
+
+// Standard Three-Line Tables
+#set table(
+  stroke: none,
+  fill: none,
+  inset: (x: 5pt, y: 5pt),
+)
+#show figure.where(kind: table): it => {{
+  set block(breakable: true)
+  block(breakable: true, above: 4pt, below: 14pt, width: 100%)[#it]
+}}
+#show table: set text(size: 9.6pt, fill: black)
+#show table: set par(first-line-indent: 0pt, leading: 0.82em, justify: false)
+#show table.cell.where(y: 0): set text(font: ("Times New Roman", "Heiti SC", "Hiragino Sans GB"), weight: "bold", fill: {accent})
+
+// Figures & Captions
+#show figure.where(kind: image): it => {{
+  set par(first-line-indent: 0pt, justify: false, leading: 0.9em)
+  block(breakable: false, above: 16pt, below: 16pt, width: 100%)[
+    #align(center)[#it.body]
+    #v(7pt)
+    #align(center)[#text(font: ("Times New Roman", "Heiti SC", "Hiragino Sans GB"), size: 10.5pt, weight: "bold", fill: black)[#it.caption.body]]
+  ]
+}}
+#set image(width: 96%)
+
+// Restrained Blockquotes (clean subtle left bar, no heavy textbook shaded box)
+#show quote.where(block: true): it => {{
+  set par(first-line-indent: 0pt, leading: 1.2em, justify: true)
+  set text(size: 11pt, fill: rgb("#333333"))
+  block(
+    above: 12pt,
+    below: 12pt,
+    width: 100%,
+    inset: (left: 12pt, y: 4pt),
+    stroke: (left: 2pt + rgb("#94A3B8")),
+  )[#it.body]
+}}
+
+// Clean Code Blocks
+#show raw.where(block: true): it => {{
+  set text(font: ("Menlo", "Heiti SC", "Hiragino Sans GB"), size: 8.6pt, fill: black)
+  set par(first-line-indent: 0pt, leading: 0.78em, justify: false)
+  block(
+    above: 10pt,
+    below: 14pt,
+    width: 100%,
+    fill: rgb("#FAFAFA"),
+    stroke: (top: 0.75pt + rgb("#94A3B8"), bottom: 0.75pt + rgb("#94A3B8")),
+    inset: (x: 9pt, y: 8pt),
+  )[#it]
+}}
+#show raw.where(block: false): set text(font: ("Menlo", "Songti SC"), size: 10.2pt, fill: black)
+
+// Footnotes
+#set footnote.entry(
+  separator: line(length: 32%, stroke: 0.5pt + black),
+  indent: 0pt,
+  gap: 0.55em,
+)
+#show footnote.entry: set text(size: 9pt, fill: black)
+#show footnote.entry: set par(first-line-indent: 0pt, leading: 0.85em)
+
+// Display Math
+#show math.equation.where(block: true): it => {{
+  block(above: 16pt, below: 16pt, width: 100%)[#align(center)[#it]]
+}}
+
+// Lists
+#set list(indent: {first_indent if first_indent != "0pt" else "1.5em"}, body-indent: 0.5em, spacing: 1.3em)
+#set enum(indent: {first_indent if first_indent != "0pt" else "1.5em"}, body-indent: 0.5em, spacing: 1.3em)
+
+{body_flow}
+"""
+
+    tmp_typ = input_md.parent / f".tmp_{output_pdf.stem}.typ"
+    try:
+        tmp_typ.write_text(full_typ, encoding="utf-8")
+        pdf_bytes = typst.compile(str(tmp_typ), root=str(input_md.parent))
+        output_pdf.write_bytes(pdf_bytes)
+    finally:
+        if tmp_typ.exists():
+            tmp_typ.unlink()
+
+    print(f"[PDF] Built: {output_pdf} (mode={eff_mode}, toc={use_toc}, indent={first_indent}, theme={eff_theme})")
+
+    # Extract outline page numbers (for optional Word TOC sync)
+    page_map: Dict[str, str] = {}
+    if sys.platform == "darwin":
+        try:
+            swift_code = f"""
+import PDFKit
+import Foundation
+let url = URL(fileURLWithPath: "{output_pdf}")
+if let doc = PDFDocument(url: url), let root = doc.outlineRoot {{
+    func walk(_ node: PDFOutline) {{
+        for i in 0..<node.numberOfChildren {{
+            if let c = node.child(at: i) {{
+                if let label = c.label, let dest = c.destination, let page = dest.page {{
+                    let idx = doc.index(for: page) + 1
+                    print("\\(idx)\\t\\(label)")
+                }}
+                walk(c)
+            }}
+        }}
+    }}
+    walk(root)
+}}
+"""
+            res = subprocess.run(["swift", "-e", swift_code], capture_output=True, text=True, check=True)
+            entries = []
+            for ln in res.stdout.splitlines():
+                if "\t" in ln:
+                    pg_s, lbl = ln.split("\t", 1)
+                    entries.append((int(pg_s), lbl.strip()))
+            front_pages = (entries[0][0] - 1) if (entries and (has_abstract or use_toc)) else 0
+            for pg_i, lbl in entries:
+                page_map[lbl] = str(max(1, pg_i - front_pages))
+        except Exception:
+            pass
+    return page_map
+
+
+# ---------------------------------------------------------------------------
+# Synced Word (.docx) Builder (Pandoc -> python-docx)
+# ---------------------------------------------------------------------------
+
+def build_docx(
+    input_md: Path,
+    output_docx: Path,
+    *,
+    mode: str = "auto",
+    toc_opt: str = "auto",
+    indent_opt: str = "auto",
+    header_opt: str = "auto",
+    theme: str = "black",
+    margin_tb: float = 28.0,
+    margin_lr: float = 30.0,
+    page_map: Optional[Dict[str, str]] = None,
+):
+    from docx import Document
+    from docx.enum.style import WD_STYLE_TYPE as T
+    from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT as VA
+    from docx.enum.table import WD_TABLE_ALIGNMENT
+    from docx.enum.text import WD_ALIGN_PARAGRAPH as A
+    from docx.enum.text import WD_LINE_SPACING as LS
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Mm, Pt, RGBColor
+    from docx.text.paragraph import Paragraph
+
+    BLACK = "000000"
+    ACCENT = "1E3A5F" if theme == "slate" else BLACK
+    GRAY_HDR = "333333"
+    GRAY_RULE = "94A3B8"
+    CODE_BG = "FAFAFA"
+
+    md_text = input_md.read_text(encoding="utf-8")
+    meta, md_no_fm = parse_frontmatter(md_text)
+    doc_title = meta.get("title", "").strip() or input_md.stem
+    first_h_m = re.search(r"^#\s+", md_no_fm, re.M)
+    pre_h_md = md_no_fm[: first_h_m.start()] if first_h_m else ""
+    has_abstract = bool(re.search(r"^\s*(?:\*\*)?摘[\s　]*要(?:\*\*)?[：:]", pre_h_md, re.M))
+    eff_mode = meta.get("mode", mode) if mode == "auto" else mode
+    if eff_mode == "auto":
+        eff_mode = "academic" if has_abstract else "doc"
+
+    heading_count = len(re.findall(r"^#{1,3}\s+", md_no_fm, re.M))
+    fm_toc = bool_opt(meta.get("toc"))
+    use_toc = (toc_opt == "on") if toc_opt != "auto" else (fm_toc if fm_toc is not None else (has_abstract or (eff_mode == "academic" and heading_count >= 5)))
+
+    fm_indent = meta.get("indent")
+    if indent_opt != "auto":
+        indent_pt = 0 if indent_opt in ("0", "0pt", "off", "false") else 24
+    elif fm_indent is not None:
+        indent_pt = 0 if fm_indent.lower() in ("0", "0pt", "false", "no", "off") else 24
+    else:
+        indent_pt = 24
+
+    fm_header = bool_opt(meta.get("header"))
+    use_header = (header_opt == "on") if header_opt != "auto" else (fm_header if fm_header is not None else (bool(doc_title) and heading_count >= 2))
+
+    def new_el(tag: str, **kw):
+        el = OxmlElement("w:" + tag)
+        for k, v in kw.items():
+            el.set(qn("w:" + k), str(v))
+        return el
+
+    def set_font(target, size: float, ch="Songti SC", en="Times New Roman", bold=False, italic=False, color=BLACK):
+        target.font.name = en
+        target.font.size = Pt(size)
+        target.font.bold = bold
+        target.font.italic = italic
+        target.font.color.rgb = RGBColor.from_string(color)
+        rpr = target.element.get_or_add_rPr()
+        rfonts = rpr.rFonts
+        if rfonts is None:
+            rfonts = OxmlElement("w:rFonts")
+            rpr.insert(0, rfonts)
+        for k in list(rfonts.attrib):
+            if "theme" in k.lower():
+                del rfonts.attrib[k]
+        for attr, val in (("ascii", en), ("hAnsi", en), ("cs", en), ("eastAsia", ch)):
+            rfonts.set(qn(f"w:{attr}"), val)
+
+    def make_rpr(size: float, ch="Songti SC", en="Times New Roman", bold=False, color=BLACK):
+        rpr = OxmlElement("w:rPr")
+        rf = OxmlElement("w:rFonts")
+        for attr, val in (("ascii", en), ("hAnsi", en), ("cs", en), ("eastAsia", ch)):
+            rf.set(qn(f"w:{attr}"), val)
+        rpr.append(rf)
+        if bold:
+            rpr.append(OxmlElement("w:b"))
+        rpr.append(new_el("color", val=color))
+        rpr.append(new_el("sz", val=str(int(size * 2))))
+        rpr.append(new_el("szCs", val=str(int(size * 2))))
+        return rpr
+
+    def set_para_border(p, bottom=None, top=None, left=None, right=None):
+        ppr = p._p.get_or_add_pPr()
+        for old in ppr.xpath("./w:pBdr"):
+            ppr.remove(old)
+        if not any((top, bottom, left, right)):
+            return
+        pbdr = OxmlElement("w:pBdr")
+        for side, spec in (("top", top), ("bottom", bottom), ("left", left), ("right", right)):
+            if spec:
+                pbdr.append(new_el(side, val=spec.get("val", "single"), sz=str(spec.get("sz", 4)),
+                                   space=str(spec.get("space", 4)), color=spec.get("color", BLACK)))
+        ppr.append(pbdr)
+
+    def set_cell_borders(cell, top=None, bottom=None):
+        tcpr = cell._tc.get_or_add_tcPr()
+        for old in tcpr.xpath("./w:tcBorders"):
+            tcpr.remove(old)
+        bdr = OxmlElement("w:tcBorders")
+        for side, spec in (("top", top), ("bottom", bottom), ("left", None), ("right", None)):
+            if spec is None:
+                bdr.append(new_el(side, val="none"))
+            else:
+                bdr.append(new_el(side, val="single", sz=str(spec["sz"]), space="0", color=spec["color"]))
+        tcpr.append(bdr)
+
+    def set_cell_margins(cell, top=75, bottom=75, left=85, right=85):
+        tcpr = cell._tc.get_or_add_tcPr()
+        for old in tcpr.xpath("./w:tcMar"):
+            tcpr.remove(old)
+        mar = OxmlElement("w:tcMar")
+        for side, val in (("top", top), ("bottom", bottom), ("left", left), ("right", right)):
+            mar.append(new_el(side, w=str(val), type="dxa"))
+        tcpr.append(mar)
+
+    def insert_para_before(anchor_p, text="", style=None):
+        np = OxmlElement("w:p")
+        anchor_p._p.addprevious(np)
+        p = Paragraph(np, anchor_p._parent)
+        if style:
+            p.style = style
+        if text:
+            p.add_run(text)
+        return p
+
+    def add_page_field(p):
+        for kind in ("begin", "instr", "separate", "val", "end"):
+            r = OxmlElement("w:r")
+            r.append(make_rpr(10.0, color=BLACK))
+            if kind == "begin":
+                fb = new_el("fldChar", fldCharType="begin")
+                fb.set(qn("w:dirty"), "true")
+                r.append(fb)
+            elif kind == "instr":
+                it = OxmlElement("w:instrText")
+                it.set(qn("xml:space"), "preserve")
+                it.text = " PAGE "
+                r.append(it)
+            elif kind == "separate":
+                r.append(new_el("fldChar", fldCharType="separate"))
+            elif kind == "val":
+                t = OxmlElement("w:t")
+                t.text = "1"
+                r.append(t)
+            else:
+                r.append(new_el("fldChar", fldCharType="end"))
+            p._p.append(r)
+
+    pandoc_bin = find_pandoc()
+    with tempfile.TemporaryDirectory() as folder:
+        raw_docx = Path(folder) / "raw.docx"
+        subprocess.run(
+            [
+                pandoc_bin,
+                str(input_md),
+                "--from=markdown+tex_math_dollars+footnotes+pipe_tables+implicit_figures+fenced_code_blocks",
+                "--to=docx",
+                f"--resource-path={input_md.parent}",
+                "--syntax-highlighting=none",
+                "-o",
+                str(raw_docx),
+            ],
+            check=True,
+        )
+        d = Document(raw_docx)
+
+    printable_mm = 210.0 - 2 * margin_lr
+    sec0 = d.sections[0]
+    sec0.page_width = Mm(210)
+    sec0.page_height = Mm(297)
+    sec0.left_margin = sec0.right_margin = Mm(margin_lr)
+    sec0.top_margin = sec0.bottom_margin = Mm(margin_tb)
+    sec0.header_distance = Mm(15)
+    sec0.footer_distance = Mm(15)
+    sec0.different_first_page_header_footer = True
+
+    def cfg_style(name, size, line_mult=1.5, fixed_line=None, before=0, after=0, ch="Songti SC", en="Times New Roman", bold=False, color=BLACK):
+        u = d.styles[name] if name in d.styles else d.styles.add_style(name, T.PARAGRAPH)
+        set_font(u, size, ch=ch, en=en, bold=bold, color=color)
+        pf = u.paragraph_format
+        pf.space_before = Pt(before)
+        pf.space_after = Pt(after)
+        if fixed_line is not None:
+            pf.line_spacing = Pt(fixed_line)
+        elif line_mult is not None:
+            pf.line_spacing_rule = LS.ONE_POINT_FIVE if abs(line_mult - 1.5) < 0.01 else LS.MULTIPLE
+            pf.line_spacing = line_mult
+        pf.widow_control = True
+        for e in u.element.xpath("./w:pPr/w:pBdr"):
+            e.getparent().remove(e)
+        return u
+
+    for nm in ["Normal", "Body Text", "First Paragraph", "Compact"]:
+        if nm in d.styles or nm in ("Normal", "Body Text", "First Paragraph"):
+            u = cfg_style(nm, 12.0, line_mult=1.5, before=0, after=5, color=BLACK)
+            u.paragraph_format.alignment = A.JUSTIFY
+            u.paragraph_format.first_line_indent = Pt(indent_pt)
+
+    cfg_style("Title", 22, fixed_line=32, before=12, after=8, ch="Heiti SC", bold=True, color=ACCENT)
+    cfg_style("Subtitle", 14, fixed_line=22, before=0, after=20, ch="Songti SC", color=BLACK)
+    cfg_style("Heading 1", 16, fixed_line=26, before=26, after=16, ch="Heiti SC", bold=True, color=ACCENT)
+    cfg_style("Heading 2", 14, fixed_line=24, before=20, after=12, ch="Heiti SC", bold=True, color=ACCENT)
+    cfg_style("Heading 3", 12.5, fixed_line=22, before=16, after=10, ch="Heiti SC", bold=True, color=ACCENT)
+    cfg_style("Footnote Text", 9.0, fixed_line=14.0, before=1, after=2, ch="Songti SC", color=BLACK)
+    cfg_style("Caption", 10.5, fixed_line=16, before=12, after=6, ch="Heiti SC", bold=True, color=ACCENT)
+    cfg_style("Image Caption", 10.5, fixed_line=16, before=6, after=14, ch="Heiti SC", bold=True, color=BLACK)
+    cfg_style("Table item", 9.8, fixed_line=15.0, before=2, after=2, ch="Songti SC", color=BLACK)
+    cfg_style("Ref Item", 10.5, fixed_line=17.5, before=0, after=3, ch="Songti SC", color=BLACK)
+    cfg_style("Center Heading Custom", 16, fixed_line=24, before=6, after=12, ch="Heiti SC", bold=True, color=ACCENT)
+    if "Source Code" in d.styles:
+        cfg_style("Source Code", 8.6, fixed_line=13.0, before=0, after=0, ch="Heiti SC", en="Menlo", color=BLACK)
+
+    # Bookmarks on headings & optional TOC
+    headings_for_toc: List[Tuple[int, str, str]] = []
+    first_h1 = None
+    bm_id = 100
+    for p in d.paragraphs:
+        sn = p.style.name
+        if sn in ("Heading 1", "Heading 2", "Heading 3"):
+            lvl = int(sn.split()[-1])
+            txt = p.text.strip()
+            bm_name = f"_Toc_{bm_id}"
+            ppr = p._p.find(qn("w:pPr"))
+            b_start = new_el("bookmarkStart", id=str(bm_id), name=bm_name)
+            b_end = new_el("bookmarkEnd", id=str(bm_id))
+            if ppr is not None:
+                ppr.addnext(b_start)
+            else:
+                p._p.insert(0, b_start)
+            p._p.append(b_end)
+            bm_id += 1
+            headings_for_toc.append((lvl, txt, bm_name))
+            if first_h1 is None and lvl == 1:
+                first_h1 = p
+
+    # Format Title/Subtitle/Abstract/Keywords
+    for p in list(d.paragraphs[:8]):
+        txt = p.text.strip()
+        if p.style.name in ("Title", "Subtitle", "Author", "Date"):
+            p.alignment = A.CENTER
+            p.paragraph_format.first_line_indent = Pt(0)
+            set_para_border(p)
+        elif has_abstract and re.match(r"^摘[\s　]*要[：:]", txt):
+            abs_h = insert_para_before(p, "摘　　要", style="Center Heading Custom")
+            abs_h.alignment = A.CENTER
+            abs_h.paragraph_format.first_line_indent = Pt(0)
+            cleaned = re.sub(r"^摘[\s　]*要[：:]\s*", "", txt)
+            p.text = ""
+            r_abs = p.add_run(cleaned)
+            set_font(r_abs, 12.0, ch="Songti SC", color=BLACK)
+            p.style = "Normal"
+            p.alignment = A.JUSTIFY
+            p.paragraph_format.first_line_indent = Pt(indent_pt)
+            p.paragraph_format.line_spacing_rule = LS.ONE_POINT_FIVE
+            p.paragraph_format.line_spacing = 1.5
+        elif has_abstract and txt.startswith("关键词"):
+            p.style = "Normal"
+            p.alignment = A.JUSTIFY
+            p.paragraph_format.first_line_indent = Pt(0)
+            p.paragraph_format.line_spacing_rule = LS.ONE_POINT_FIVE
+            p.paragraph_format.line_spacing = 1.5
+
+    if use_toc and first_h1 is not None:
+        for lvl, sz, ind, bld in ((1, 11.5, 0, True), (2, 11.0, 14, False), (3, 10.5, 28, False)):
+            u_toc = cfg_style(f"TOC {lvl}", sz, fixed_line=20, before=4 if lvl == 1 else 1, after=1,
+                              ch="Heiti SC" if bld else "Songti SC", bold=bld, color=BLACK)
+            u_toc.paragraph_format.left_indent = Pt(ind)
+            u_toc.paragraph_format.first_line_indent = Pt(0)
+        toc_t = insert_para_before(first_h1, "目　　录", style="Center Heading Custom")
+        toc_t.alignment = A.CENTER
+        toc_t.paragraph_format.page_break_before = has_abstract
+        toc_t.paragraph_format.first_line_indent = Pt(0)
+        tab_twips = str(int(Mm(printable_mm).twips))
+        for lvl, title_text, bm_name in headings_for_toc:
+            tp = insert_para_before(first_h1, "", style=f"TOC {lvl}")
+            tp.paragraph_format.first_line_indent = Pt(0)
+            ppr = tp._p.get_or_add_pPr()
+            tabs = OxmlElement("w:tabs")
+            tabs.append(new_el("tab", val="right", leader="dot", pos=tab_twips))
+            ppr.append(tabs)
+            hl = new_el("hyperlink", anchor=bm_name, history="1")
+            sz = 12.0 if lvl == 1 else (11.0 if lvl == 2 else 10.5)
+            ch = "Heiti SC" if lvl == 1 else "Songti SC"
+            bld = (lvl == 1)
+            r_txt = OxmlElement("w:r")
+            r_txt.append(make_rpr(sz, ch=ch, bold=bld, color=BLACK))
+            t_el = OxmlElement("w:t")
+            t_el.text = title_text
+            r_txt.append(t_el)
+            hl.append(r_txt)
+            r_tab = OxmlElement("w:r")
+            r_tab.append(make_rpr(sz, ch=ch, color=GRAY_HDR))
+            r_tab.append(OxmlElement("w:tab"))
+            hl.append(r_tab)
+            r_pg = OxmlElement("w:r")
+            r_pg.append(make_rpr(sz, ch="Songti SC", bold=bld, color=BLACK))
+            tp_el = OxmlElement("w:t")
+            tp_el.text = (page_map.get(title_text, "·") if page_map else "·")
+            r_pg.append(tp_el)
+            hl.append(r_pg)
+            tp._p.append(hl)
+        first_h1.paragraph_format.page_break_before = True
+
+    # Style paragraphs
+    in_refs = False
+    target_img_emu = int(Mm(printable_mm * 0.96))
+    for p in list(d.paragraphs):
+        txt = p.text.strip()
+        sn = p.style.name
+        pf = p.paragraph_format
+        if sn == "Heading 1":
+            in_refs = (txt == "参考文献")
+            pf.keep_with_next = True
+            pf.first_line_indent = Pt(0)
+            set_para_border(p)
+            if txt in ("参考文献", "附录"):
+                pf.page_break_before = True
+            continue
+        if sn in ("Heading 2", "Heading 3"):
+            pf.keep_with_next = True
+            pf.first_line_indent = Pt(0)
+            continue
+        if in_refs and re.match(r"^\[\d+\]", txt):
+            p.style = "Ref Item"
+            p.alignment = A.JUSTIFY
+            pf.left_indent = Pt(24)
+            pf.first_line_indent = Pt(-24)
+            continue
+        if p._p.xpath("./m:oMathPara"):
+            p.alignment = A.CENTER
+            pf.first_line_indent = Pt(0)
+            pf.space_before = Pt(6)
+            pf.space_after = Pt(8)
+            continue
+        if p._p.xpath(".//w:drawing"):
+            p.alignment = A.CENTER
+            pf.first_line_indent = Pt(0)
+            pf.keep_with_next = True
+            for extent in p._p.xpath(".//wp:extent"):
+                cx, cy = int(extent.get("cx", "0")), int(extent.get("cy", "0"))
+                if cx > 0 and cy > 0:
+                    scale = target_img_emu / cx
+                    extent.set("cx", str(target_img_emu))
+                    extent.set("cy", str(int(cy * scale)))
+                    for aext in extent.getparent().xpath(".//a:xfrm/a:ext"):
+                        aext.set("cx", str(target_img_emu))
+                        aext.set("cy", str(int(cy * scale)))
+            continue
+        if sn == "Image Caption" or re.match(r"^(?:图\s*\d+|Figure\s+\d+)", txt):
+            p.style = "Image Caption"
+            p.alignment = A.CENTER
+            pf.first_line_indent = Pt(0)
+            continue
+        nxt = p._p.getnext()
+        if nxt is not None and nxt.tag.endswith("}tbl") and re.match(r"^(?:表\s*(?:[A-Z]\.)?\d+|Table\s+\d+)", txt):
+            p.style = "Caption"
+            p.alignment = A.CENTER
+            pf.first_line_indent = Pt(0)
+            pf.keep_with_next = True
+            continue
+        if sn == "Source Code":
+            pf.first_line_indent = Pt(0)
+            pf.alignment = A.LEFT
+            ppr = p._p.get_or_add_pPr()
+            ppr.append(new_el("shd", val="clear", color="auto", fill=CODE_BG))
+            set_para_border(p, top={"sz": 6, "space": 4, "color": GRAY_RULE}, bottom={"sz": 6, "space": 4, "color": GRAY_RULE})
+            continue
+        if p._p.xpath("./w:pPr/w:numPr"):
+            pf.first_line_indent = Pt(0)
+
+    # Auto-proportioned Three-Line Tables in Word
+    for tbl in d.tables:
+        tbl.style = None
+        tbl.autofit = False
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        ncols = len(tbl.columns)
+        nrows = len(tbl.rows)
+        col_scores = []
+        for c in range(ncols):
+            lens = sorted(_visual_len(tbl.rows[r].cells[c].text) for r in range(nrows))
+            p85 = lens[min(len(lens) - 1, int(len(lens) * 0.85))] if lens else 8
+            col_scores.append(max(6.0, p85 ** 0.78))
+        tot = sum(col_scores) or 1.0
+        widths = [printable_mm * s / tot for s in col_scores]
+        tblpr = tbl._tbl.tblPr
+        for old in tblpr.xpath("./w:tblBorders"):
+            tblpr.remove(old)
+        tb = OxmlElement("w:tblBorders")
+        for side in ("top", "bottom", "left", "right", "insideH", "insideV"):
+            tb.append(new_el(side, val="none"))
+        tblpr.append(tb)
+        for i, row in enumerate(tbl.rows):
+            trpr = row._tr.get_or_add_trPr()
+            trpr.append(OxmlElement("w:cantSplit"))
+            if i == 0:
+                trpr.append(OxmlElement("w:tblHeader"))
+            for j, cell in enumerate(row.cells):
+                cell.width = Mm(widths[j])
+                cell.vertical_alignment = VA.CENTER
+                set_cell_margins(cell)
+                top_b = {"sz": 12, "color": ACCENT} if i == 0 else None
+                bot_b = {"sz": 6, "color": ACCENT} if i == 0 else ({"sz": 12, "color": ACCENT} if i == nrows - 1 else None)
+                set_cell_borders(cell, top=top_b, bottom=bot_b)
+                for p in cell.paragraphs:
+                    p.style = "Table item"
+                    p.paragraph_format.first_line_indent = Pt(0)
+                    for r in p.runs:
+                        set_font(r, 9.8, ch="Heiti SC" if i == 0 else "Songti SC",
+                                 bold=(i == 0 or bool(r.bold)), color=ACCENT if i == 0 else BLACK)
+
+    if use_header:
+        hp = sec0.header.paragraphs[0]
+        hp.alignment = A.CENTER
+        hp.paragraph_format.first_line_indent = Pt(0)
+        set_para_border(hp, bottom={"sz": 4, "space": 3, "color": ACCENT})
+        hr = hp.add_run(doc_title)
+        set_font(hr, 9.5, ch="Songti SC", color=GRAY_HDR)
+
+    fp = sec0.footer.paragraphs[0]
+    fp.alignment = A.CENTER
+    fp.paragraph_format.first_line_indent = Pt(0)
+    add_page_field(fp)
+
+    d.core_properties.title = doc_title
+    d.save(output_docx)
+    print(f"[DOCX] Built: {output_docx}")
+
+
+# ---------------------------------------------------------------------------
+# CLI Entrypoint
+# ---------------------------------------------------------------------------
+
+def main():
+    ap = argparse.ArgumentParser(description="通用中文/双语规范文档排版引擎（Markdown → PDF + DOCX）")
+    ap.add_argument("input", help="输入 Markdown 文件路径")
+    ap.add_argument("-o", "--output", help="输出文件路径（不含扩展名或含 .pdf/.docx；默认同目录同名）")
+    ap.add_argument("--format", choices=("pdf", "docx", "both"), default="both", help="导出格式（默认 both）")
+    ap.add_argument("--mode", choices=("auto", "doc", "academic"), default="auto",
+                    help="文档模式：auto（有摘要自动启用论文模式，否则通用文档）、doc、academic")
+    ap.add_argument("--toc", choices=("auto", "on", "off"), default="auto", help="是否生成可点击目录（默认 auto）")
+    ap.add_argument("--indent", default="auto", help="段落首行缩进：auto（默认 2em）、2em、0pt/off")
+    ap.add_argument("--header", choices=("auto", "on", "off"), default="auto", help="是否显示页眉（默认 auto）")
+    ap.add_argument("--theme", choices=("black", "slate"), default="black", help="配色主题：black（纯黑经典）或 slate（深灰蓝科技）")
+    ap.add_argument("--margin-tb", type=float, default=28.0, help="上下页边距 mm（默认 28）")
+    ap.add_argument("--margin-lr", type=float, default=30.0, help="左右页边距 mm（默认 30）")
+    args = ap.parse_args()
+
+    in_md = Path(args.input).resolve()
+    if not in_md.exists():
+        raise SystemExit(f"输入文件不存在: {in_md}")
+
+    if args.output:
+        out_base = Path(args.output).resolve()
+        out_pdf = out_base.with_suffix(".pdf")
+        out_docx = out_base.with_suffix(".docx")
+    else:
+        out_pdf = in_md.with_suffix(".pdf")
+        out_docx = in_md.with_suffix(".docx")
+
+    pmap: Dict[str, str] = {}
+    if args.format in ("pdf", "both"):
+        pmap = build_pdf(
+            in_md, out_pdf,
+            mode=args.mode, toc_opt=args.toc, indent_opt=args.indent,
+            header_opt=args.header, theme=args.theme,
+            margin_tb=args.margin_tb, margin_lr=args.margin_lr,
+        )
+    if args.format in ("docx", "both"):
+        build_docx(
+            in_md, out_docx,
+            mode=args.mode, toc_opt=args.toc, indent_opt=args.indent,
+            header_opt=args.header, theme=args.theme,
+            margin_tb=args.margin_tb, margin_lr=args.margin_lr,
+            page_map=pmap,
+        )
+
+
+if __name__ == "__main__":
+    main()
