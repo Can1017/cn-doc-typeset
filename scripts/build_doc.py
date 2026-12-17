@@ -112,14 +112,26 @@ def escape_typst_str(s: str) -> str:
 def preprocess_admonitions_md(md_text: str) -> str:
     """
     Convert GitHub-style alerts (> [!NOTE] / > [!TIP] / > [!WARNING] / > [!IMPORTANT] / > [!CAUTION])
-    into Pandoc-friendly marker paragraphs inside blockquotes so Typst can style them with a clean
-    2pt colored left accent bar (without heavy textbook shaded boxes).
+    into Pandoc-friendly marker paragraphs inside blockquotes so both Typst and Word can style them
+    with a clean 2pt colored left accent bar (without heavy textbook shaded boxes).
+    Also converts standalone `<!-- pagebreak -->` or `\\newpage` markers into a cross-format token.
     """
     lines = md_text.splitlines(keepends=True)
     out: List[str] = []
     i = 0
+    in_fence = False
     while i < len(lines):
-        m = re.match(r"^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$", lines[i].strip())
+        stripped = lines[i].strip()
+        if re.match(r"^(`{3,}|~{3,})", stripped):
+            in_fence = not in_fence
+            out.append(lines[i])
+            i += 1
+            continue
+        if not in_fence and re.match(r"^(?:<!--\s*pagebreak\s*-->|\\newpage|\\pagebreak)\s*$", stripped, re.I):
+            out.append("\nCNDOCPAGEBREAKTOKEN\n\n")
+            i += 1
+            continue
+        m = (not in_fence) and re.match(r"^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$", stripped)
         if m:
             kind = m.group(1)
             # Collect subsequent quoted lines belonging to this alert
@@ -135,6 +147,22 @@ def preprocess_admonitions_md(md_text: str) -> str:
             out.append(lines[i])
             i += 1
     return "".join(out)
+
+
+def fix_typst_relation_subscripts(typ_src: str) -> str:
+    """
+    In Typst math, attaching `_...` directly to relation symbols such as `lt.eq_P` places the
+    subscript directly underneath the operator (colliding with tight lines in TOCs and tables).
+    Wrapping the relation operator in `scripts(...)` restores LaTeX-style bottom-right subscripts.
+    """
+    rel_pat = re.compile(
+        r"(?<![A-Za-z.])(lt\.eq|gt\.eq|prec|succ|equiv|approx|subset\.eq|subset)(?=_)"
+    )
+
+    def _fix_math(m: re.Match) -> str:
+        return rel_pat.sub(r"scripts(\1)", m.group(0))
+
+    return re.sub(r"\$[^$]+\$", _fix_math, typ_src)
 
 
 def style_typst_admonitions(typ_src: str) -> str:
@@ -433,7 +461,9 @@ def build_pdf(
         raw_typ = body_typ.read_text(encoding="utf-8")
 
     raw_typ = raw_typ.replace("#horizontalrule", "")
+    raw_typ = re.sub(r"^\s*CNDOCPAGEBREAKTOKEN\s*$", "#pagebreak()", raw_typ, flags=re.M)
     raw_typ = style_typst_admonitions(raw_typ)
+    raw_typ = fix_typst_relation_subscripts(raw_typ)
 
     if strip_first_h1_in_typ:
         raw_typ = re.sub(r"^=\s+.+\n(?:<[^>]+>\n)?", "", raw_typ, count=1, flags=re.M)
@@ -519,13 +549,18 @@ def build_pdf(
             else ""
         )
         cover_title_size = "22pt" if _visual_len(doc_title) >= 28 else "25pt"
+        cover_sub_typ = (
+            f'#v(14pt)\n    #text(font: {BODY_FONTS}, size: 15pt, fill: rgb("#333333"))[{escape_typst_str(doc_sub)}]'
+            if doc_sub
+            else ""
+        )
         cover_block_typ = f"""
 #page(header: none, footer: none, margin: (left: 30mm, right: 30mm, top: 48mm, bottom: 36mm))[
   #set par(first-line-indent: 0pt, justify: false, leading: 1.2em)
   #align(center)[
     #v(24pt)
     #text(font: {HEADING_FONTS}, size: {cover_title_size}, weight: "bold", fill: {accent})[{escape_typst_str(doc_title)}]
-    {f'#v(14pt)\n    #text(font: {BODY_FONTS}, size: 15pt, fill: rgb("#333333"))[{escape_typst_str(doc_sub)}]' if doc_sub else ''}
+    {cover_sub_typ}
   ]
   {cover_meta_grid}
 ]
@@ -535,6 +570,18 @@ def build_pdf(
     meta_line_parts = [x for x in (doc_org, doc_author, doc_date) if x]
     meta_line = "　　".join(meta_line_parts)
 
+    title_vlen = _visual_len(doc_title)
+    doc_title_size = "18pt" if title_vlen >= 38 else ("20pt" if title_vlen >= 32 else "22pt")
+    title_sub_typ = (
+        f'#v(8pt)\n  #text(font: {BODY_FONTS}, size: 14pt, fill: black)[{escape_typst_str(doc_sub)}]'
+        if doc_sub
+        else ""
+    )
+    title_meta_typ = (
+        f'#v(8pt)\n  #text(font: {BODY_FONTS}, size: 11.5pt, fill: rgb("#444444"))[{escape_typst_str(meta_line)}]'
+        if meta_line
+        else ""
+    )
     title_block_typ = (
         ""
         if use_cover
@@ -542,9 +589,9 @@ def build_pdf(
 #v(6pt)
 #align(center)[
   #set par(first-line-indent: 0pt, justify: false)
-  #text(font: {HEADING_FONTS}, size: 22pt, weight: "bold", fill: {accent})[{escape_typst_str(doc_title)}]
-  {f'#v(8pt)\n  #text(font: {BODY_FONTS}, size: 14pt, fill: black)[{escape_typst_str(doc_sub)}]' if doc_sub else ''}
-  {f'#v(8pt)\n  #text(font: {BODY_FONTS}, size: 11.5pt, fill: rgb("#444444"))[{escape_typst_str(meta_line)}]' if meta_line else ''}
+  #text(font: {HEADING_FONTS}, size: {doc_title_size}, weight: "bold", fill: {accent})[{escape_typst_str(doc_title)}]
+  {title_sub_typ}
+  {title_meta_typ}
 ]
 """
     )
@@ -567,6 +614,11 @@ def build_pdf(
     if has_abstract or use_toc:
         front_sections = title_block_typ
         if has_abstract:
+            kw_section_typ = (
+                f'#v(10pt)\n#block(width: 100%)[#set par(first-line-indent: 0pt, leading: 1.28em, justify: true)\n{kw_block}]'
+                if kw_block
+                else ""
+            )
             front_sections += f"""
 #v(20pt)
 #align(center)[
@@ -577,7 +629,7 @@ def build_pdf(
 
 {abs_body}
 
-{f'#v(10pt)\n#block(width: 100%)[#set par(first-line-indent: 0pt, leading: 1.28em, justify: true)\n{kw_block}]' if kw_block else ''}
+{kw_section_typ}
 """
         if use_toc:
             if has_abstract:
@@ -770,11 +822,13 @@ def build_pdf(
   )[#it.body]
 }}
 
-// Clean Code Blocks
+// Clean Code Blocks (keep short snippets <= 18 lines intact on one page; allow long scripts to break)
 #show raw.where(block: true): it => {{
   set text(font: {CODE_FONTS}, size: 8.6pt, fill: black)
   set par(first-line-indent: 0pt, leading: 0.78em, justify: false)
+  let is-long = it.text.split("\\n").len() > 18
   block(
+    breakable: is-long,
     above: 10pt,
     below: 14pt,
     width: 100%,
@@ -886,16 +940,18 @@ def build_docx(
     from docx.shared import Mm, Pt, RGBColor
     from docx.text.paragraph import Paragraph
 
+    md_text = input_md.read_text(encoding="utf-8")
+    meta, md_no_fm = parse_frontmatter(md_text)
+    eff_theme = meta.get("theme", theme) if theme == "black" else theme
+
     BLACK = "000000"
-    ACCENT = "1E3A5F" if theme == "slate" else BLACK
+    ACCENT = "1E3A5F" if eff_theme == "slate" else BLACK
     GRAY_HDR = "333333"
     GRAY_RULE = "94A3B8"
     CODE_BG = "FAFAFA"
     CH_BODY = "Songti SC" if sys.platform == "darwin" else "SimSun"
     CH_HEAD = "Heiti SC" if sys.platform == "darwin" else "SimHei"
 
-    md_text = input_md.read_text(encoding="utf-8")
-    meta, md_no_fm = parse_frontmatter(md_text)
     doc_title = meta.get("title", "").strip() or input_md.stem
     first_h_m = re.search(r"^#\s+", md_no_fm, re.M)
     pre_h_md = md_no_fm[: first_h_m.start()] if first_h_m else ""
@@ -1029,12 +1085,15 @@ def build_docx(
             p._p.append(r)
 
     pandoc_bin = find_pandoc()
+    preprocessed_md = preprocess_admonitions_md(md_text)
     with tempfile.TemporaryDirectory() as folder:
+        prep_md_path = Path(folder) / "prep.md"
+        prep_md_path.write_text(preprocessed_md, encoding="utf-8")
         raw_docx = Path(folder) / "raw.docx"
         subprocess.run(
             [
                 pandoc_bin,
-                str(input_md),
+                str(prep_md_path),
                 "--from=markdown+tex_math_dollars+footnotes+pipe_tables+implicit_figures+fenced_code_blocks+link_attributes",
                 "--to=docx",
                 f"--resource-path={input_md.parent}",
@@ -1252,10 +1311,44 @@ def build_docx(
     in_refs = False
     target_img_emu = int(Mm(printable_mm * 0.96))
     max_img_h_emu = int(Mm(175.0))
+    DOCX_ADMONITION_COLORS = {
+        "NOTE": ("注", "2563EB"),
+        "TIP": ("提示", "0D9488"),
+        "IMPORTANT": ("重要", "4F46E5"),
+        "WARNING": ("注意", "D97706"),
+        "CAUTION": ("警示", "DC2626"),
+    }
     for p in list(d.paragraphs):
         txt = p.text.strip()
         sn = p.style.name
         pf = p.paragraph_format
+        if txt == "CNDOCPAGEBREAKTOKEN":
+            p.text = ""
+            pf.first_line_indent = Pt(0)
+            pf.space_before = Pt(0)
+            pf.space_after = Pt(0)
+            pf.line_spacing = Pt(1)
+            r_br = OxmlElement("w:r")
+            r_br.append(new_el("br", type="page"))
+            p._p.append(r_br)
+            continue
+        adm_m = re.match(r"^ADMONITIONTAG(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\s+([\s\S]+)$", txt)
+        if adm_m:
+            kind, body_txt = adm_m.group(1), adm_m.group(2)
+            label, hex_col = DOCX_ADMONITION_COLORS.get(kind, ("注", "475569"))
+            p.text = ""
+            p.style = "Normal"
+            p.alignment = A.JUSTIFY
+            pf.first_line_indent = Pt(0)
+            pf.left_indent = Pt(11)
+            pf.space_before = Pt(8)
+            pf.space_after = Pt(8)
+            set_para_border(p, left={"sz": 18, "space": 8, "color": hex_col})
+            r_lbl = p.add_run(f"{label}：")
+            set_font(r_lbl, 11.0, ch=CH_HEAD, bold=True, color=hex_col)
+            r_body = p.add_run(body_txt)
+            set_font(r_body, 11.0, ch=CH_BODY, color="1F2937")
+            continue
         if sn == "Heading 1":
             in_refs = (txt == "参考文献")
             pf.keep_with_next = True

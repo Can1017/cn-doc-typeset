@@ -26,7 +26,7 @@ Read [writing_and_style_guide.md](./references/writing_and_style_guide.md) when 
 4. **Publication-grade tables & figures**:
    - **Tables**: Standard three-line tables (`1.5 pt` top, `0.75 pt` header-mid, `1.5 pt` bottom, pure white background, zero vertical/interior lines). Column widths and alignments are auto-estimated; short tables (< 9 rows) stay intact, tall tables break cleanly with repeating headers and bottom rules. Captions go above (`表 1　...`); notes go below (`注：...`).
    - **Figures**: Captions go below (`图 1　...`); external figures cite source & page; self-drawn figures must be 300 DPI with legible ≥ 10 pt text. Explicit widths (`{width=70%}`) are respected and tall vertical figures are automatically capped at `175 mm` height so they never overflow a page.
-5. **Clean citations & code**: Keep inline citations concise (`[1]`, `[2, 3]`) and move verbose page numbers or repo file paths to footnotes (`[^fn1]`). Keep code lines ≤ 78 chars to prevent mid-statement wrapping.
+5. **Clean citations, page breaks & code**: Keep inline citations concise (`[1]`, `[2, 3]`) and move verbose page numbers or repo file paths to footnotes (`[^fn1]`). Keep code lines ≤ 78 chars to prevent mid-statement wrapping; short code blocks (≤ 18 lines) stay intact without mid-block page splits. Use standalone `<!-- pagebreak -->` (or `\newpage`) for clean cross-format page breaks in both PDF and Word.
 
 ## Workflow
 

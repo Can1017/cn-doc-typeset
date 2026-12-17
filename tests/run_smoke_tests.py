@@ -22,6 +22,9 @@ def verify_docx(path: Path, expect_toc: bool):
     d = Document(str(path))
     assert len(d.paragraphs) > 5, f"DOCX too short: {path}"
     assert len(d.tables) >= 1, f"Expected >= 1 table in {path}"
+    full_txt = "\n".join(p.text for p in d.paragraphs)
+    assert "ADMONITIONTAG" not in full_txt, f"Unrendered admonition marker leaked into DOCX: {path}!"
+    assert "CNDOCPAGEBREAKTOKEN" not in full_txt, f"Unrendered pagebreak token leaked into DOCX: {path}!"
     if expect_toc:
         hls = d.element.xpath("//w:hyperlink")
         bms = d.element.xpath("//w:bookmarkStart")
@@ -46,6 +49,7 @@ def verify_pdf(path: Path, min_pages: int, expect_links: bool):
         assert links >= 2, f"Expected clickable TOC links in {path}, got {links}"
     full_txt = "\n".join((pg.extract_text() or "") for pg in reader.pages)
     assert "ADMONITIONTAG" not in full_txt, f"Unrendered admonition marker leaked into {path}!"
+    assert "CNDOCPAGEBREAKTOKEN" not in full_txt, f"Unrendered pagebreak token leaked into {path}!"
     print(f"  [OK] PDF  {path.name}: {n} pages, {links} clickable links")
 
 
@@ -73,6 +77,39 @@ def main():
         assert (tmp_dir / "pngs" / "p01.png").exists()
         assert (tmp_dir / "pngs" / "p02.png").exists()
         print("  [OK] inspect_pdf.py (python cross-platform backend) rendered p01.png & p02.png")
+
+        # Test 4: Explicit cross-format pagebreak + math relation subscript + short code block + long title
+        feat_md = tmp_dir / "features.md"
+        feat_md.write_text(
+            "---\n"
+            "title: 超长中文标题自动缩放测试用于避免末行出现一两个孤字\n"
+            "theme: slate\n"
+            "indent: 0pt\n"
+            "---\n\n"
+            "# 第一部分\n\n"
+            "> [!TIP]\n"
+            "> 已知归约关系 $\\text{3-SAT} \\le_P \\text{DCLIQUE} \\le_P \\text{DVC}$。\n\n"
+            "表 1　简表\n\n"
+            "| A | B |\n"
+            "|---|---|\n"
+            "| 1 | 2 |\n\n"
+            "```text\n"
+            "line 1\nline 2\nline 3\n"
+            "```\n\n"
+            "<!-- pagebreak -->\n\n"
+            "# 第二部分\n\n"
+            "正文另起新页。\n",
+            encoding="utf-8",
+        )
+        out4 = tmp_dir / "features"
+        run([sys.executable, str(BUILD), str(feat_md), "-o", str(out4)])
+        verify_pdf(out4.with_suffix(".pdf"), min_pages=2, expect_links=False)
+        verify_docx(out4.with_suffix(".docx"), expect_toc=False)
+        from docx import Document
+        d4 = Document(str(out4.with_suffix(".docx")))
+        brs = d4.element.xpath('//w:br[@w:type="page"]')
+        assert len(brs) >= 1, "Expected explicit page break in DOCX!"
+        print(f"  [OK] Cross-format pagebreak + relation subscript + admonitions verified ({len(brs)} DOCX page break)")
 
     print("\nALL SMOKE TESTS PASSED!")
 
