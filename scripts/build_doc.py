@@ -49,12 +49,187 @@ CODE_FONTS = (
 )
 
 ADMONITION_META = {
-    "NOTE": ("注", 'rgb("#2563EB")'),
-    "TIP": ("提示", 'rgb("#0D9488")'),
-    "IMPORTANT": ("重要", 'rgb("#4F46E5")'),
-    "WARNING": ("注意", 'rgb("#D97706")'),
-    "CAUTION": ("警示", 'rgb("#DC2626")'),
+    "NOTE": ("注", 'rgb("#2563EB")', 'rgb("#EFF6FF")', "2563EB", "EFF6FF"),
+    "TIP": ("提示", 'rgb("#0D9488")', 'rgb("#F0FDFA")', "0D9488", "F0FDFA"),
+    "IMPORTANT": ("重要", 'rgb("#4F46E5")', 'rgb("#EEF2FF")', "4F46E5", "EEF2FF"),
+    "WARNING": ("注意", 'rgb("#D97706")', 'rgb("#FFFBEB")', "D97706", "FFFBEB"),
+    "CAUTION": ("警示", 'rgb("#DC2626")', 'rgb("#FEF2F2")', "DC2626", "FEF2F2"),
 }
+
+# Genre presets following authoritative publishing standards:
+#   - academic: GB/T 7713.1 & university thesis / formal research report (pure black, 2em CJK indent, TOC)
+#   - tech:     IEEE / RFC / modern technical spec & architecture proposal (slate, 0pt block paragraphs, auto numbering)
+#   - notes:    course handbook / study guide / textbook notes (slate, 2em CJK indent, TOC, syntax highlight)
+#   - exam:     closed-book exam paper & solution set (pure black, 2em indent, no TOC, clean header)
+#   - memo:     short report / project memo / cheat sheet (slate, 2em indent, no cover/TOC)
+PRESETS: Dict[str, Dict[str, object]] = {
+    "academic": {
+        "mode": "academic",
+        "theme": "black",
+        "indent": "2em",
+        "toc": True,
+        "cover": False,
+        "numbering": False,
+        "highlight": False,
+        "header": True,
+    },
+    "tech": {
+        "mode": "doc",
+        "theme": "slate",
+        "indent": "0pt",
+        "toc": None,
+        "cover": False,
+        "numbering": True,
+        "highlight": True,
+        "header": None,
+    },
+    "notes": {
+        "mode": "academic",
+        "theme": "slate",
+        "indent": "2em",
+        "toc": True,
+        "cover": False,
+        "numbering": False,
+        "highlight": True,
+        "header": True,
+    },
+    "exam": {
+        "mode": "doc",
+        "theme": "black",
+        "indent": "2em",
+        "toc": False,
+        "cover": False,
+        "numbering": False,
+        "highlight": False,
+        "header": True,
+    },
+    "memo": {
+        "mode": "doc",
+        "theme": "slate",
+        "indent": "2em",
+        "toc": False,
+        "cover": False,
+        "numbering": False,
+        "highlight": True,
+        "header": None,
+    },
+}
+
+
+def resolve_options(
+    meta: Dict[str, str],
+    *,
+    has_abstract: bool,
+    heading_count: int,
+    doc_title: str,
+    preset_opt: str = "auto",
+    mode_opt: str = "auto",
+    toc_opt: str = "auto",
+    indent_opt: str = "auto",
+    header_opt: str = "auto",
+    theme_opt: str = "auto",
+    numbering_opt: str = "auto",
+    cover_opt: str = "auto",
+    highlight_opt: str = "auto",
+) -> Dict[str, object]:
+    """Resolve effective typography options with clear precedence: CLI > YAML > Preset > Smart Auto."""
+    eff_preset = (preset_opt if preset_opt != "auto" else meta.get("preset", "auto")).strip().lower()
+    pdef = PRESETS.get(eff_preset, {})
+
+    # mode
+    if mode_opt != "auto":
+        eff_mode = mode_opt
+    elif meta.get("mode") and meta["mode"].lower() != "auto":
+        eff_mode = meta["mode"].lower()
+    elif pdef.get("mode"):
+        eff_mode = str(pdef["mode"])
+    else:
+        eff_mode = "academic" if has_abstract else "doc"
+
+    # theme
+    if theme_opt != "auto":
+        eff_theme = theme_opt
+    elif meta.get("theme") and meta["theme"].lower() != "auto":
+        eff_theme = meta["theme"].lower()
+    elif pdef.get("theme"):
+        eff_theme = str(pdef["theme"])
+    else:
+        eff_theme = "black"
+
+    # indent (default 2em = 2 Chinese characters unless explicitly overridden or tech preset)
+    fm_indent = meta.get("indent")
+    if indent_opt != "auto":
+        raw_ind = indent_opt
+    elif fm_indent is not None and fm_indent.lower() != "auto":
+        raw_ind = fm_indent
+    elif pdef.get("indent"):
+        raw_ind = str(pdef["indent"])
+    else:
+        raw_ind = "2em"
+    first_indent = "0pt" if raw_ind.lower() in ("0", "0pt", "off", "false", "no") else raw_ind
+
+    # toc
+    fm_toc = bool_opt(meta.get("toc"))
+    if toc_opt != "auto":
+        use_toc = (toc_opt == "on")
+    elif fm_toc is not None:
+        use_toc = fm_toc
+    elif pdef.get("toc") is not None:
+        use_toc = bool(pdef["toc"])
+    else:
+        use_toc = has_abstract or (eff_mode == "academic" and heading_count >= 5)
+
+    # header
+    fm_header = bool_opt(meta.get("header"))
+    if header_opt != "auto":
+        use_header = (header_opt == "on")
+    elif fm_header is not None:
+        use_header = fm_header
+    elif pdef.get("header") is not None:
+        use_header = bool(pdef["header"]) and bool(doc_title)
+    else:
+        use_header = bool(doc_title) and (heading_count >= 2 or eff_mode == "academic")
+
+    # numbering
+    fm_num = bool_opt(meta.get("numbering"))
+    if numbering_opt != "auto":
+        use_numbering = (numbering_opt == "on")
+    elif fm_num is not None:
+        use_numbering = fm_num
+    else:
+        use_numbering = bool(pdef.get("numbering", False))
+
+    # cover
+    fm_cover = bool_opt(meta.get("cover"))
+    if cover_opt != "auto":
+        use_cover = (cover_opt == "on")
+    elif fm_cover is not None:
+        use_cover = fm_cover
+    else:
+        use_cover = bool(pdef.get("cover", False))
+
+    # highlight
+    fm_hl = bool_opt(meta.get("highlight"))
+    if highlight_opt != "auto":
+        use_highlight = (highlight_opt == "on")
+    elif fm_hl is not None:
+        use_highlight = fm_hl
+    elif pdef.get("highlight") is not None:
+        use_highlight = bool(pdef["highlight"])
+    else:
+        use_highlight = (eff_theme == "slate")
+
+    return {
+        "preset": eff_preset,
+        "mode": eff_mode,
+        "theme": eff_theme,
+        "indent": first_indent,
+        "toc": use_toc,
+        "header": use_header,
+        "numbering": use_numbering,
+        "cover": use_cover,
+        "highlight": use_highlight,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -166,15 +341,20 @@ def fix_typst_relation_subscripts(typ_src: str) -> str:
 
 
 def style_typst_admonitions(typ_src: str) -> str:
-    """Turn `#quote(block: true)[ADMONITIONTAGKIND ...]` into restrained left-bar callouts."""
+    """Turn `#quote(block: true)[ADMONITIONTAGKIND ...]` into authoritative subtle-tint left-bar callouts."""
     def _repl(m: re.Match) -> str:
         kind = m.group(1)
         body = m.group(2).strip()
-        label, color = ADMONITION_META.get(kind, ("注", 'rgb("#475569")'))
+        label, color, bg_color, _, _ = ADMONITION_META.get(
+            kind, ("注", 'rgb("#475569")', 'rgb("#F8FAFC")', "475569", "F8FAFC")
+        )
+        brk = "true" if len(body) > 450 else "false"
         return (
-            f'#block(above: 12pt, below: 12pt, width: 100%, inset: (left: 11pt, y: 4pt), '
-            f'stroke: (left: 2.2pt + {color}))['
-            f'#set par(first-line-indent: 0pt, leading: 1.2em, justify: true)\n'
+            f'#block(breakable: {brk}, above: 13pt, below: 13pt, width: 100%, '
+            f'fill: {bg_color}, radius: (right: 3pt), '
+            f'inset: (left: 12pt, right: 12pt, y: 9pt), '
+            f'stroke: (left: 2.5pt + {color}))['
+            f'#set par(first-line-indent: 0pt, leading: 1.24em, spacing: 1.0em, justify: true)\n'
             f'#text(font: {HEADING_FONTS}, weight: "bold", size: 11pt, fill: {color})[{label}：]'
             f'#text(size: 11pt, fill: rgb("#1F2937"))[{body}]]'
         )
@@ -357,11 +537,12 @@ def build_pdf(
     input_md: Path,
     output_pdf: Path,
     *,
+    preset: str = "auto",
     mode: str = "auto",
     toc_opt: str = "auto",
     indent_opt: str = "auto",
     header_opt: str = "auto",
-    theme: str = "black",
+    theme: str = "auto",
     numbering_opt: str = "auto",
     cover_opt: str = "auto",
     highlight_opt: str = "auto",
@@ -383,52 +564,7 @@ def build_pdf(
     first_heading_m = re.search(r"^#\s+", md_no_fm, re.M)
     pre_heading_md = md_no_fm[: first_heading_m.start()] if first_heading_m else ""
     has_abstract = bool(re.search(r"^\s*(?:\*\*)?摘[\s　]*要(?:\*\*)?[：:]", pre_heading_md, re.M))
-
-    eff_mode = meta.get("mode", mode) if mode == "auto" else mode
-    if eff_mode == "auto":
-        eff_mode = "academic" if has_abstract else "doc"
-
     heading_count = len(re.findall(r"^#{1,3}\s+", md_no_fm, re.M))
-    fm_toc = bool_opt(meta.get("toc"))
-    if toc_opt != "auto":
-        use_toc = (toc_opt == "on")
-    elif fm_toc is not None:
-        use_toc = fm_toc
-    else:
-        use_toc = has_abstract or (eff_mode == "academic" and heading_count >= 5)
-
-    fm_indent = meta.get("indent")
-    if indent_opt != "auto":
-        first_indent = "0pt" if indent_opt in ("0", "0pt", "off", "false") else indent_opt
-    elif fm_indent is not None:
-        first_indent = "0pt" if fm_indent.lower() in ("0", "0pt", "false", "no", "off") else fm_indent
-    else:
-        first_indent = "2em"
-
-    fm_header = bool_opt(meta.get("header"))
-    if header_opt != "auto":
-        use_header = (header_opt == "on")
-    elif fm_header is not None:
-        use_header = fm_header
-    else:
-        use_header = bool(doc_title) and (heading_count >= 2 or eff_mode == "academic")
-
-    eff_theme = meta.get("theme", theme) if theme == "black" else theme
-    accent = 'rgb("#1E3A5F")' if eff_theme == "slate" else "black"
-
-    fm_num = bool_opt(meta.get("numbering"))
-    use_numbering = (numbering_opt == "on") if numbering_opt != "auto" else bool(fm_num)
-
-    fm_cover = bool_opt(meta.get("cover"))
-    use_cover = (cover_opt == "on") if cover_opt != "auto" else bool(fm_cover)
-
-    fm_hl = bool_opt(meta.get("highlight"))
-    if highlight_opt != "auto":
-        use_highlight = (highlight_opt == "on")
-    elif fm_hl is not None:
-        use_highlight = fm_hl
-    else:
-        use_highlight = (eff_theme == "slate")
 
     # Promote lone unnumbered H1 into document title if YAML title was omitted
     strip_first_h1_in_typ = False
@@ -439,6 +575,35 @@ def build_pdf(
             strip_first_h1_in_typ = True
         else:
             doc_title = input_md.stem
+
+    opts = resolve_options(
+        meta,
+        has_abstract=has_abstract,
+        heading_count=heading_count,
+        doc_title=doc_title,
+        preset_opt=preset,
+        mode_opt=mode,
+        toc_opt=toc_opt,
+        indent_opt=indent_opt,
+        header_opt=header_opt,
+        theme_opt=theme,
+        numbering_opt=numbering_opt,
+        cover_opt=cover_opt,
+        highlight_opt=highlight_opt,
+    )
+    eff_preset = str(opts["preset"])
+    eff_mode = str(opts["mode"])
+    eff_theme = str(opts["theme"])
+    first_indent = str(opts["indent"])
+    use_toc = bool(opts["toc"])
+    use_header = bool(opts["header"])
+    use_numbering = bool(opts["numbering"])
+    use_cover = bool(opts["cover"])
+    use_highlight = bool(opts["highlight"])
+    accent = 'rgb("#1E3A5F")' if eff_theme == "slate" else "black"
+    # Authoritative paragraph rhythm: indented Chinese prose uses compact inter-paragraph spacing
+    # (indentation already signals paragraph boundaries); unindented tech prose uses wider spacing.
+    par_spacing = "1.42em" if first_indent != "0pt" else "1.68em"
 
     preprocessed_md = preprocess_admonitions_md(md_text)
 
@@ -490,7 +655,7 @@ def build_pdf(
     )
     main_typ = re.sub(
         r"\n=\s+附录\b",
-        f'\n#pagebreak()\n#set heading(numbering: none)\n#set par(first-line-indent: (amount: {first_indent}, all: true), hanging-indent: 0pt, leading: 1.32em, spacing: 1.72em)\n#set text(size: 12pt)\n= 附录',
+        f'\n#pagebreak()\n#set heading(numbering: none)\n#set par(first-line-indent: (amount: {first_indent}, all: true), hanging-indent: 0pt, leading: 1.30em, spacing: {par_spacing})\n#set text(size: 12pt)\n= 附录',
         main_typ,
     )
 
@@ -641,24 +806,21 @@ def build_pdf(
   #set par(first-line-indent: 0pt, justify: false)
   #text(font: {HEADING_FONTS}, size: 16pt, weight: "bold", fill: {accent})[目　　录]
 ]
-#v(14pt)
+#v(18pt)
 #show outline.entry.where(level: 1): it => {{
-  v(12pt, weak: true)
   set text(font: {HEADING_FONTS}, weight: "bold", size: 11.5pt, fill: black)
-  it
+  block(above: 15pt, below: 5pt, width: 100%)[#it]
 }}
 #show outline.entry.where(level: 2): it => {{
-  v(5pt, weak: true)
   set text(font: {BODY_FONTS}, size: 11pt, fill: black)
-  it
+  block(above: 7pt, below: 3pt, width: 100%)[#it]
 }}
 #show outline.entry.where(level: 3): it => {{
-  v(3pt, weak: true)
-  set text(font: {BODY_FONTS}, size: 10.5pt, fill: black)
-  it
+  set text(font: {BODY_FONTS}, size: 10.5pt, fill: rgb("#222222"))
+  block(above: 5pt, below: 2pt, width: 100%)[#it]
 }}
-#set par(leading: 1.12em, spacing: 1.0em)
-#outline(title: none, depth: 3, indent: 1.5em)
+#set par(first-line-indent: 0pt, leading: 1.35em, spacing: 0.55em)
+#outline(title: none, depth: 3, indent: 1.6em)
 """
 
         body_flow = f"""
@@ -684,8 +846,8 @@ def build_pdf(
 {heading_num_rule}
 #set par(
   justify: true,
-  leading: 1.32em,
-  spacing: 1.72em,
+  leading: 1.30em,
+  spacing: {par_spacing},
   first-line-indent: (amount: {first_indent}, all: true),
 )
 #set page(
@@ -738,32 +900,32 @@ def build_pdf(
 
 #set par(
   justify: true,
-  leading: 1.32em,
-  spacing: 1.72em,
+  leading: 1.30em,
+  spacing: {par_spacing},
   first-line-indent: (amount: {first_indent}, all: true),
 )
 
-// Headings: clean hierarchy, zero underlines, unmistakable breathing room
+// Headings: authoritative stepped hierarchy (H1 > H2 > H3 > body paragraph) with strong Law of Proximity
 #show heading.where(level: 1): it => {{
   set text(font: {HEADING_FONTS}, size: 16pt, weight: "bold", fill: {accent})
-  set par(first-line-indent: 0pt, justify: false, leading: 1.0em)
-  block(above: 32pt, below: 22pt, sticky: true, width: 100%)[
+  set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
+  block(above: 36pt, below: 18pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
   ]
 }}
 
 #show heading.where(level: 2): it => {{
   set text(font: {HEADING_FONTS}, size: 14pt, weight: "bold", fill: {accent})
-  set par(first-line-indent: 0pt, justify: false, leading: 1.0em)
-  block(above: 26pt, below: 18pt, sticky: true, width: 100%)[
+  set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
+  block(above: 26pt, below: 13pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
   ]
 }}
 
 #show heading.where(level: 3): it => {{
   set text(font: {HEADING_FONTS}, size: 12.5pt, weight: "bold", fill: {accent})
-  set par(first-line-indent: 0pt, justify: false, leading: 1.0em)
-  block(above: 22pt, below: 16pt, sticky: true, width: 100%)[
+  set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
+  block(above: 20pt, below: 10pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
   ]
 }}
@@ -871,8 +1033,8 @@ def build_pdf(
 
     print(
         f"[PDF] Built: {output_pdf} "
-        f"(mode={eff_mode}, toc={use_toc}, cover={use_cover}, numbering={use_numbering}, "
-        f"indent={first_indent}, theme={eff_theme}, highlight={use_highlight})"
+        f"(preset={eff_preset}, mode={eff_mode}, toc={use_toc}, cover={use_cover}, "
+        f"numbering={use_numbering}, indent={first_indent}, theme={eff_theme}, highlight={use_highlight})"
     )
 
     # Extract outline page numbers (cross-platform: macOS PDFKit or pypdf fallback)
@@ -920,11 +1082,12 @@ def build_docx(
     input_md: Path,
     output_docx: Path,
     *,
+    preset: str = "auto",
     mode: str = "auto",
     toc_opt: str = "auto",
     indent_opt: str = "auto",
     header_opt: str = "auto",
-    theme: str = "black",
+    theme: str = "auto",
     margin_tb: float = 28.0,
     margin_lr: float = 30.0,
     page_map: Optional[Dict[str, str]] = None,
@@ -942,7 +1105,28 @@ def build_docx(
 
     md_text = input_md.read_text(encoding="utf-8")
     meta, md_no_fm = parse_frontmatter(md_text)
-    eff_theme = meta.get("theme", theme) if theme == "black" else theme
+    doc_title = meta.get("title", "").strip() or input_md.stem
+    first_h_m = re.search(r"^#\s+", md_no_fm, re.M)
+    pre_h_md = md_no_fm[: first_h_m.start()] if first_h_m else ""
+    has_abstract = bool(re.search(r"^\s*(?:\*\*)?摘[\s　]*要(?:\*\*)?[：:]", pre_h_md, re.M))
+    heading_count = len(re.findall(r"^#{1,3}\s+", md_no_fm, re.M))
+
+    opts = resolve_options(
+        meta,
+        has_abstract=has_abstract,
+        heading_count=heading_count,
+        doc_title=doc_title,
+        preset_opt=preset,
+        mode_opt=mode,
+        toc_opt=toc_opt,
+        indent_opt=indent_opt,
+        header_opt=header_opt,
+        theme_opt=theme,
+    )
+    eff_theme = str(opts["theme"])
+    use_toc = bool(opts["toc"])
+    use_header = bool(opts["header"])
+    indent_pt = 0 if str(opts["indent"]) == "0pt" else 24
 
     BLACK = "000000"
     ACCENT = "1E3A5F" if eff_theme == "slate" else BLACK
@@ -951,29 +1135,6 @@ def build_docx(
     CODE_BG = "FAFAFA"
     CH_BODY = "Songti SC" if sys.platform == "darwin" else "SimSun"
     CH_HEAD = "Heiti SC" if sys.platform == "darwin" else "SimHei"
-
-    doc_title = meta.get("title", "").strip() or input_md.stem
-    first_h_m = re.search(r"^#\s+", md_no_fm, re.M)
-    pre_h_md = md_no_fm[: first_h_m.start()] if first_h_m else ""
-    has_abstract = bool(re.search(r"^\s*(?:\*\*)?摘[\s　]*要(?:\*\*)?[：:]", pre_h_md, re.M))
-    eff_mode = meta.get("mode", mode) if mode == "auto" else mode
-    if eff_mode == "auto":
-        eff_mode = "academic" if has_abstract else "doc"
-
-    heading_count = len(re.findall(r"^#{1,3}\s+", md_no_fm, re.M))
-    fm_toc = bool_opt(meta.get("toc"))
-    use_toc = (toc_opt == "on") if toc_opt != "auto" else (fm_toc if fm_toc is not None else (has_abstract or (eff_mode == "academic" and heading_count >= 5)))
-
-    fm_indent = meta.get("indent")
-    if indent_opt != "auto":
-        indent_pt = 0 if indent_opt in ("0", "0pt", "off", "false") else 24
-    elif fm_indent is not None:
-        indent_pt = 0 if fm_indent.lower() in ("0", "0pt", "false", "no", "off") else 24
-    else:
-        indent_pt = 24
-
-    fm_header = bool_opt(meta.get("header"))
-    use_header = (header_opt == "on") if header_opt != "auto" else (fm_header if fm_header is not None else (bool(doc_title) and heading_count >= 2))
 
     def new_el(tag: str, **kw):
         el = OxmlElement("w:" + tag)
@@ -1131,17 +1292,23 @@ def build_docx(
             e.getparent().remove(e)
         return u
 
+    para_after_pt = 4 if indent_pt > 0 else 8
     for nm in ["Normal", "Body Text", "First Paragraph", "Compact"]:
         if nm in d.styles or nm in ("Normal", "Body Text", "First Paragraph"):
-            u = cfg_style(nm, 12.0, line_mult=1.5, before=0, after=5, color=BLACK)
+            u = cfg_style(nm, 12.0, line_mult=1.5, before=0, after=para_after_pt, color=BLACK)
             u.paragraph_format.alignment = A.JUSTIFY
             u.paragraph_format.first_line_indent = Pt(indent_pt)
+            if indent_pt == 24:
+                ppr_u = u.element.get_or_add_pPr()
+                ind_el = ppr_u.find(qn("w:ind"))
+                if ind_el is not None:
+                    ind_el.set(qn("w:firstLineChars"), "200")
 
     cfg_style("Title", 22, fixed_line=32, before=12, after=8, ch=CH_HEAD, bold=True, color=ACCENT)
     cfg_style("Subtitle", 14, fixed_line=22, before=0, after=20, ch=CH_BODY, color=BLACK)
-    cfg_style("Heading 1", 16, fixed_line=26, before=26, after=16, ch=CH_HEAD, bold=True, color=ACCENT)
-    cfg_style("Heading 2", 14, fixed_line=24, before=20, after=12, ch=CH_HEAD, bold=True, color=ACCENT)
-    cfg_style("Heading 3", 12.5, fixed_line=22, before=16, after=10, ch=CH_HEAD, bold=True, color=ACCENT)
+    cfg_style("Heading 1", 16, fixed_line=26, before=28, after=14, ch=CH_HEAD, bold=True, color=ACCENT)
+    cfg_style("Heading 2", 14, fixed_line=24, before=20, after=10, ch=CH_HEAD, bold=True, color=ACCENT)
+    cfg_style("Heading 3", 12.5, fixed_line=22, before=15, after=7, ch=CH_HEAD, bold=True, color=ACCENT)
     cfg_style("Footnote Text", 9.0, fixed_line=14.0, before=1, after=2, ch=CH_BODY, color=BLACK)
     cfg_style("Caption", 10.5, fixed_line=16, before=12, after=6, ch=CH_HEAD, bold=True, color=ACCENT)
     cfg_style("Image Caption", 10.5, fixed_line=16, before=6, after=14, ch=CH_HEAD, bold=True, color=BLACK)
@@ -1202,8 +1369,12 @@ def build_docx(
     # Native dynamic Word TOC field (TOC \o "1-3" \h \z \u) + PAGEREF + Dual Section Break!
     if (use_toc or has_abstract) and first_h1 is not None:
         if use_toc:
-            for lvl, sz, ind, bld in ((1, 11.5, 0, True), (2, 11.0, 14, False), (3, 10.5, 28, False)):
-                u_toc = cfg_style(f"TOC {lvl}", sz, fixed_line=20, before=4 if lvl == 1 else 1, after=1,
+            for lvl, sz, ind, bld, bef, aft in (
+                (1, 11.5, 0, True, 9, 3),
+                (2, 11.0, 14, False, 4, 2),
+                (3, 10.5, 28, False, 2, 1),
+            ):
+                u_toc = cfg_style(f"TOC {lvl}", sz, fixed_line=22, before=bef, after=aft,
                                   ch=CH_HEAD if bld else CH_BODY, bold=bld, color=BLACK)
                 u_toc.paragraph_format.left_indent = Pt(ind)
                 u_toc.paragraph_format.first_line_indent = Pt(0)
@@ -1311,13 +1482,6 @@ def build_docx(
     in_refs = False
     target_img_emu = int(Mm(printable_mm * 0.96))
     max_img_h_emu = int(Mm(175.0))
-    DOCX_ADMONITION_COLORS = {
-        "NOTE": ("注", "2563EB"),
-        "TIP": ("提示", "0D9488"),
-        "IMPORTANT": ("重要", "4F46E5"),
-        "WARNING": ("注意", "D97706"),
-        "CAUTION": ("警示", "DC2626"),
-    }
     for p in list(d.paragraphs):
         txt = p.text.strip()
         sn = p.style.name
@@ -1335,15 +1499,20 @@ def build_docx(
         adm_m = re.match(r"^ADMONITIONTAG(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\s+([\s\S]+)$", txt)
         if adm_m:
             kind, body_txt = adm_m.group(1), adm_m.group(2)
-            label, hex_col = DOCX_ADMONITION_COLORS.get(kind, ("注", "475569"))
+            label, _, _, hex_col, fill_hex = ADMONITION_META.get(
+                kind, ("注", "", "", "475569", "F8FAFC")
+            )
             p.text = ""
             p.style = "Normal"
             p.alignment = A.JUSTIFY
             pf.first_line_indent = Pt(0)
-            pf.left_indent = Pt(11)
-            pf.space_before = Pt(8)
-            pf.space_after = Pt(8)
-            set_para_border(p, left={"sz": 18, "space": 8, "color": hex_col})
+            pf.left_indent = Pt(10)
+            pf.right_indent = Pt(8)
+            pf.space_before = Pt(9)
+            pf.space_after = Pt(9)
+            ppr_a = p._p.get_or_add_pPr()
+            ppr_a.append(new_el("shd", val="clear", color="auto", fill=fill_hex))
+            set_para_border(p, left={"sz": 20, "space": 10, "color": hex_col})
             r_lbl = p.add_run(f"{label}：")
             set_font(r_lbl, 11.0, ch=CH_HEAD, bold=True, color=hex_col)
             r_body = p.add_run(body_txt)
@@ -1480,15 +1649,17 @@ def main():
     ap.add_argument("input", help="输入 Markdown 文件路径")
     ap.add_argument("-o", "--output", help="输出文件路径（不含扩展名或含 .pdf/.docx；默认同目录同名）")
     ap.add_argument("--format", choices=("pdf", "docx", "both"), default="both", help="导出格式（默认 both）")
+    ap.add_argument("--preset", choices=("auto", "academic", "tech", "notes", "exam", "memo"), default="auto",
+                    help="文档类别预设（academic 论文 / tech 技术方案 / notes 课程讲义 / exam 试卷 / memo 备忘）")
     ap.add_argument("--mode", choices=("auto", "doc", "academic"), default="auto",
                     help="文档模式：auto（有摘要自动启用论文模式，否则通用文档）、doc、academic")
     ap.add_argument("--toc", choices=("auto", "on", "off"), default="auto", help="是否生成可点击目录（默认 auto）")
     ap.add_argument("--cover", choices=("auto", "on", "off"), default="auto", help="是否生成独立封面页（默认 off，支持 YAML cover: true）")
     ap.add_argument("--numbering", choices=("auto", "on", "off"), default="auto", help="是否自动生成多级章节编号（默认 off，支持 YAML numbering: true）")
     ap.add_argument("--highlight", choices=("auto", "on", "off"), default="auto", help="代码块语法高亮（默认 slate 开启、black 关闭）")
-    ap.add_argument("--indent", default="auto", help="段落首行缩进：auto（默认 2em）、2em、0pt/off")
+    ap.add_argument("--indent", default="auto", help="段落首行缩进：auto（默认中文 2em，tech 预设 0pt）、2em、0pt/off")
     ap.add_argument("--header", choices=("auto", "on", "off"), default="auto", help="是否显示页眉（默认 auto）")
-    ap.add_argument("--theme", choices=("black", "slate"), default="black", help="配色主题：black（纯黑经典）或 slate（深灰蓝科技）")
+    ap.add_argument("--theme", choices=("auto", "black", "slate"), default="auto", help="配色主题：auto、black（纯黑经典）或 slate（深灰蓝科技）")
     ap.add_argument("--margin-tb", type=float, default=28.0, help="上下页边距 mm（默认 28）")
     ap.add_argument("--margin-lr", type=float, default=30.0, help="左右页边距 mm（默认 30）")
     args = ap.parse_args()
@@ -1509,7 +1680,7 @@ def main():
     if args.format in ("pdf", "both"):
         pmap = build_pdf(
             in_md, out_pdf,
-            mode=args.mode, toc_opt=args.toc, indent_opt=args.indent,
+            preset=args.preset, mode=args.mode, toc_opt=args.toc, indent_opt=args.indent,
             header_opt=args.header, theme=args.theme,
             numbering_opt=args.numbering, cover_opt=args.cover,
             highlight_opt=args.highlight,
@@ -1518,7 +1689,7 @@ def main():
     if args.format in ("docx", "both"):
         build_docx(
             in_md, out_docx,
-            mode=args.mode, toc_opt=args.toc, indent_opt=args.indent,
+            preset=args.preset, mode=args.mode, toc_opt=args.toc, indent_opt=args.indent,
             header_opt=args.header, theme=args.theme,
             margin_tb=args.margin_tb, margin_lr=args.margin_lr,
             page_map=pmap,

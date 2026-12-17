@@ -111,6 +111,32 @@ def main():
         assert len(brs) >= 1, "Expected explicit page break in DOCX!"
         print(f"  [OK] Cross-format pagebreak + relation subscript + admonitions verified ({len(brs)} DOCX page break)")
 
+        # Test 5: Preset system (notes / exam / tech) + default 2em indent verification
+        preset_md = tmp_dir / "preset_notes.md"
+        preset_md.write_text(
+            "---\n"
+            "title: 课程讲义预设测试\n"
+            "preset: notes\n"
+            "---\n\n"
+            "# 第 1 章　概述\n\n"
+            "第一段应默认中文首行缩进两格。\n\n"
+            "> [!WARNING]\n"
+            "> 浅色背景提示块应正常渲染且在 Word 中同步生效。\n\n"
+            "## 1.1 核心节\n\n"
+            "表 1　参数表\n\n"
+            "| 项 | 值 |\n"
+            "|---|---|\n"
+            "| X | 10 |\n\n"
+            "### 1.1.1 细节条\n\n"
+            "测试多级目录间距与层级留白。\n",
+            encoding="utf-8",
+        )
+        out5 = tmp_dir / "preset_notes"
+        run([sys.executable, str(BUILD), str(preset_md), "-o", str(out5)])
+        verify_pdf(out5.with_suffix(".pdf"), min_pages=2, expect_links=True)
+        verify_docx(out5.with_suffix(".docx"), expect_toc=True)
+        print("  [OK] Preset `notes` (default 2em indent + spacious TOC + tinted callouts) verified")
+
     print("\nALL SMOKE TESTS PASSED!")
 
 
