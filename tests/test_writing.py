@@ -86,7 +86,10 @@ def test_short(root):
         run(BUILD, path, "-o", dest)
         pdf, word = read(dest)
         assert len(pdf) == 1 and "目录" not in pdf[0] and "一页简短" in pdf[0]
-        assert not word.element.xpath('//w:instrText[contains(.,"TOC ")]')
+        styles = [(p.style.name, p.text[:20]) for p in word.paragraphs]
+        assert not word.element.xpath('//w:instrText[contains(.,"TOC ")]'), styles
+        if content:
+            assert ("Title", "单个标题") in styles, styles
         assert not (root / "子目录" / "讲义.pdf").exists()
 
 

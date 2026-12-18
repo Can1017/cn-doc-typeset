@@ -1292,7 +1292,10 @@ def build_docx(
         original = word_layout.inventory(d)
         if not meta.get("title"):
             primary = [p for p in d.paragraphs if p.style.name == "Heading 1"]
-            if len(primary) == 1 and not re.match(r"^\d+[\s　.]", primary[0].text) and primary[0]._p is d.element.body[0]:
+            # Some Pandoc writers put bookmark nodes before the first paragraph.
+            # Use the original Markdown to decide whether the H1 opens the draft.
+            if (len(primary) == 1 and first_h_m and not pre_h_md.strip()
+                    and not re.match(r"^\d+[\s　.]", primary[0].text)):
                 primary[0].style = "Title"
                 doc_title = primary[0].text or input_md.stem
 
