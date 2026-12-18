@@ -7,62 +7,93 @@ description: >-
   arbitrary PDF editing and tracked changes on an existing Word file.
 ---
 
-# 中文与双语文稿
+# 中文与双语文稿（AI 执行手册）
 
-从这份 SKILL.md 所在目录调用脚本。项目文件使用绝对路径，输出写到用户的项目目录。保留输入文件和范文。已有版本需要保留时指定新输出名。
+从这份 `SKILL.md` 所在目录调用脚本；项目文件一律使用绝对路径，成品写回用户的项目目录。保留原始输入文件和范文，已有成品需保留时另起输出名。
 
-## 先区分任务
+## 1. 先区分任务
 
 | 用户要做什么 | 采取的动作 |
 |---|---|
-| 新写、扩写或润色 | 读[写作指南](references/writing_and_style_guide.md)。先判断读者要理解什么或做什么。按请求控制修改范围 |
-| 邮件、周报、会议纪要、作业要求或润色核对 | 读[日常写作和证据复核](references/daily_writing.md)。用户只要文字时直接提供文稿 |
-| 只排版已有稿 | 保留数字、文字、公式和引用。发现内容疑点单列告知，避免顺手改写 |
-| 直接调用，没提模板 | 按文体选内置预设。无需寻找或索要模板 |
-| 提供附件作为资料 | 用其内容。只有明确要求仿照版式时才用 `--template` |
-| 借用范文版式或复用命名模板 | 读[模板操作说明](references/template_workflow.md)，先看识别值。有必要时预览，检查回退样式。仅在需要复用时保存 |
-| 保留表单结构并填写 | 读[固定表单说明](references/template_workflow.md#填写固定-word-表单)。先列字段。要在原模板保留校徽、文本框、奇偶页格式并填入多段正文，用独立的 `{{正文}}` 段和 `fill_docx.py --body`。缺少实际值时不要编造。无占位符的表单或需要修订痕迹时用原生 Word 编辑流程 |
+| 新写、扩写或润色 | 读 [写作指南](references/writing_and_style_guide.md)。先明确读者目标与结论，按请求严控改动范围 |
+| 邮件、周报、纪要、作业要求或润色核对 | 读 [日常写作与证据复核](references/daily_writing.md)。只需纯文字时直接交付文稿 |
+| 只排版已有稿件 | 严守原文数字、术语、公式和引用；发现事实疑点另列说明，不擅自改写 |
+| 直接调用，未提模板 | 按文体直接选下表内置预设，不必寻找或索要外部模板 |
+| 附件仅作参考资料 | 只用其内容；仅当明确要求仿照版式时才传 `--template` |
+| 借用范文版式或复用命名模板 | 读 [模板操作说明](references/template_workflow.md)，先检查识别值与回退样式，必要时 `--preview` |
+| 保留固定 Word 表单并填表 | 读 [固定表单说明](references/template_workflow.md#填写固定-word-表单)。先列 `{{字段}}`；需在原模板内插多段正文用 `fill_docx.py --body`。缺值不编造 |
 
-信息充分就直接写。若缺少关键证据、读者或决定会实质改变结论，优先查已有材料，再合并询问。用户只要文稿或评审时，交付相应结果即可。
+信息充分就直接写；若缺失关键证据或决定会实质改变结论，先查已有材料再合并询问。
 
-## 写稿与选版
+## 2. 预设、字体与提示块速查
 
-- 先写核心结论或要解决的问题，再放依据、推理和适用边界。按读者问题组织章节。没有依据的数字、来源、承诺和人名不得补造。
-- `auto` 适合一般稿件。`memo` 适合短备忘录。`notes` 为讲义开启目录和高亮，短讲义可关闭目录。`exam` 默认黑色无目录。`tech` 自动编号并高亮代码，原稿已有手写编号时关掉自动编号。`academic` 默认目录，按实际要求添加摘要或封面。字体方案通过 `--font-pack` 或 YAML `font_pack` 选择（`classic` / `editorial` / `modern` / `book` / `wenkai`，默认随预设匹配），亦支持 `body_font`、`heading_font`、`quote_font`、`code_font`、`math_font` 单项覆盖。
-- 正文用 Markdown。行内公式用 `$...$`，独立公式用 `$$...$$`。表题置上，图片用带说明的 Markdown 图片语法。代码标明语言。提示用 GitHub 风格的 NOTE、TIP、IMPORTANT、WARNING 或 CAUTION（默认 `callout_style: surface` 无框暖纸底纹 + `◆` 微符号，亦支持 `--callout-style` / YAML `callout_style` 切换 `surface` / `hanging` / `rule` / `frame` / `leftbar`）。独立一行 `<!-- pagebreak -->` 用于答案等明确的分页要求。
-- 文献库使用 `[@key]`，检查和构建都传入 `--bibliography`。指定引用样式时构建另传 `--csl`。人工编号与自动文献库择一。参考[真实构建示例与截图](docs/examples.md)。样例数据不可当作真实证据。
+| 预设 `preset` | 适用文体 | 默认字体 `font_pack` | 首行缩进 | 目录 / 配色 |
+|---|---|---|---|---|
+| `notes` | 课程讲义、复习笔记、学习手册 | `editorial`（思源宋+思源黑+霞鹜文楷） | `2em` | 开目录 / `slate` |
+| `academic` | 课程论文、实验/研究报告 | `classic`（经典宋体+黑体） | `2em` | 开目录 / `black` |
+| `tech` | 技术方案、架构设计、API 规范 | `modern`（全思源黑体） | `0pt` | 自动编号 / `slate` |
+| `exam` | 闭卷试卷、随堂测验与解析 | `classic`（纯黑印刷风） | `2em` | 关目录 / `black` |
+| `memo` | 决策备忘录、单页速记小抄 | `modern` | `2em` | 关目录 / `slate` |
 
-## 执行
+- **5 套字体方案**（`--font-pack` 或 YAML `font_pack`）：`classic`（国标黑宋）、`editorial`（报刊编辑风）、`modern`（现代无衬线）、`book`（典雅全衬线）、`wenkai`（霞鹜文楷笔记）。亦可在 YAML 中单项覆盖 `body_font`、`heading_font`、`quote_font`、`code_font`、`math_font`（自动扫描系统及用户字体目录）。
+- **5 种提示块样式**（`--callout-style` 或 YAML `callout_style`）：默认 `surface`（无框暖纸底纹 + `◆` 微符号，去 AI 味），另支持 `hanging`（悬出旁注）、`rule`（顶部断线+眉标）、`frame`（嵌线定理框）、`leftbar`（传统左竖线）。
+- **Markdown 语法约定**：行内公式 `$...$`，独立公式 `$$...$$`；表题置上，图片用带说明语法；提示用 GitHub 风格 `> [!NOTE]` / `TIP` / `IMPORTANT` / `WARNING` / `CAUTION`；强制分页用独立一行 `<!-- pagebreak -->`；文献库引用用 `[@key]`。
 
-命令中的 draft.md 和 out/result 换成实际路径。需要 uv 与 Pandoc。脚本声明了 Python 依赖。
+### 标准 YAML 元数据模板（按需删减，单行值）
+
+```yaml
+---
+title: 《算法分析与设计》核心考点精讲
+subtitle: 全 6 章系统梳理与典型例题
+author: 课程复习整理
+org: 北京大学软件与微电子学院
+date: 2026-12-18
+preset: notes          # auto | notes | academic | tech | exam | memo
+font_pack: editorial   # auto | classic | editorial | modern | book | wenkai
+callout_style: surface # auto | surface | hanging | rule | frame | leftbar
+toc: true              # true | false
+cover: false           # true | false
+numbering: false       # 稿件已手写章节编号时设为 false
+---
+```
+
+## 3. 关键场景命令示例
+
+以下命令在技能目录执行，将 `draft.md` 与 `out/result` 替换为实际绝对路径（需 `uv` 与 `Pandoc`）：
 
 ```bash
+# 1) 标准写作交付（默认同时生成 PDF + DOCX，并做原稿与 PDF 验收）
 uv run scripts/check_draft.py draft.md
 uv run scripts/build_doc.py draft.md -o out/result
 uv run scripts/inspect_pdf.py out/result.pdf --report out/check.json --out-dir out/previews
+
+# 2) 仅导出 PDF，指定典雅书刊字体与顶部断线提示块
+uv run scripts/build_doc.py draft.md --format pdf --preset notes --font-pack book --callout-style rule -o out/notes
+
+# 3) 学术报告：自动交叉引用 + 本地 BibTeX 文献库（可选 --csl 指定期刊样式）
+uv run scripts/check_draft.py draft.md --bibliography sources.bib --strict
+uv run scripts/build_doc.py draft.md --crossrefs --bibliography sources.bib -o out/paper
+
+# 4) 同稿多版快速选型预览（不覆盖正式成品）
+uv run scripts/build_doc.py draft.md --compare classic,editorial,wenkai --preview out/styles.png
+
+# 5) 借用 Word/PDF 范文版式，或复用已保存的命名模板
+uv run scripts/build_doc.py draft.md --template /path/to/ref.docx --deep-template --preview out/check.png
 ```
 
-含文献键的原稿使用下面这一组命令。已提供的本地文献库可直接使用，不要用示例条目替代缺失的真实来源。
+> 命令行开关用 `on` / `off`，YAML 元数据用 `true` / `false`。完整参数见 `uv run scripts/build_doc.py --help` 与 [真实构建示例与截图](docs/examples.md)。
 
-```bash
-uv run scripts/check_draft.py draft.md --bibliography sources.bib
-uv run scripts/build_doc.py draft.md --bibliography sources.bib -o out/result
-```
+## 4. 按需增强
 
-默认输出两种格式。按需加 `--format pdf`、`--format docx` 或 `--preview out/page.png`。只做预览时不写正式文档。可选元数据有 title、subtitle、org、author、date、preset、mode、theme、indent、toc、cover、header、numbering 和 highlight。用简单单行值。元数据开关写 true 或 false，命令行用 on 或 off。可用 `--help` 查询。
+遇到以下需求时先读 [高级功能与限制](references/advanced.md)，保留用户明确指定的样式与分页：
 
-## 按需增强
+- **作业/规范复核与润色比对**：`review_writing.py --brief spec.json` 核查要求，`--against 原稿.md` 检查修订前后的数字、公式与文献变化；检查中文行首尾标点加 `inspect_pdf.py --zh-lines`。
+- **智能试排分页**：内置版式出现短页或孤立标题时加 `--balance`。
+- **Microsoft Word 实测**：macOS 要求按 Word 真实分页验收时加 `--pdf-engine word`，确认成功并查看渲染页。
+- **成品一致性核验**：同参数分别运行 `--verify-docx 文件.docx` 或 `--verify-pdf 文件.pdf`（Typst 版）。
 
-遇到以下需求时读[高级功能与限制](references/advanced.md)。保留用户明确指定的样式和分页。
+## 5. 交付前检查
 
-- 有提交规范或来源清单时用 `review_writing.py --brief`。修订前后用 `--against` 检查重要变化。只使用真实要求，摘录匹配后还要看上下文。检查中文标点可给 `inspect_pdf.py` 加 `--zh-lines`。
-- 多版本选版用 `--compare classic,modern,book --preview out/styles.png`，可混入模板路径。套用 Word 封面、页眉页脚、表格或编号时，在 `--template` 后加 `--deep-template`。
-- 需要优化短页或孤立标题时对内置版式用 `--balance`。要求 Microsoft Word 实测时在 Mac 上用 `--pdf-engine word`，确认运行成功并查看实际页面。
-- 公式和图表联动用 `--crossrefs` 及[标记示例](examples/research.md)。已有手写编号的稿件先区分引用和题注，避免重复编号。
-- 要求核对成品时对同参数原稿分别运行 `--verify-docx 文件.docx` 或 `--verify-pdf 文件.pdf`。PDF 重建核对只用于 Typst 成品。
-
-## 交付前
-
-1. **内容**。假设读者看不到对话，核对稿件能否独立回答关键问题。核实数字、出处、条件和不确定性。原稿检查仅提示常见结构问题。
-2. **成品**。查看 PDF 检查报告和实际渲染图，重点检查首尾、目录、表图、公式、代码和答案分界。需要时加 `--pages all`。Word 构建会比对公式及部分对象数量，仍须渲染检查版面。可用 `--pdf-engine libreoffice` 渲染 DOCX 或用 `--refresh-toc` 回填页码，两者需要 soffice。要求 Microsoft Word 实测时，用 Word 打开副本核对打印布局，参照[Word 验收样张](docs/word-validation.md)。需要可点击目录的 PDF 时，加 `--require-internal-links --report out/check.json` 检查最终 PDF，再核对目录页的 `internal_targets`。参考[排错表](references/typst_cn_pitfalls.md)。
-3. **回复**。交付用户要求的格式，说明重要假设、未核实处及版式偏差。只有检查过的环境才可以声称验证通过。预览、日志与临时文件按需保留。
+1. **内容**：假设读者看不到对话，核对稿件能否独立回答关键问题，核实数字、公式、出处与适用边界；不编造无依据事实。
+2. **成品**：查看 `inspect_pdf.py` 报告和渲染图（重点核对封面、目录、表图、公式、代码与答案分页）；需可点击目录时加 `--require-internal-links`。Word 导出若需回填目录页码加 `--refresh-toc`（需 LibreOffice `soffice`）。排错查 [Typst 中文排错表](references/typst_cn_pitfalls.md)。
+3. **回复**：交付用户要求的成品路径，如实说明关键假设、未核实项与版式偏差；仅对实际检查过的环境声称验证通过。

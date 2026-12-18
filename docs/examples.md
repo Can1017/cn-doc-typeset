@@ -1,6 +1,6 @@
 # 写作实例与成品预览
 
-[返回使用说明](../README.md) · [备忘录](#决策备忘录) · [讲义](#同稿换版) · [试卷](#试题与答案分开) · [引文](#带引用的短稿)
+[返回使用说明](../README.md) · [备忘录](#决策备忘录) · [讲义与换版](#同稿换版) · [字体与提示块](#字体与提示块选型) · [试卷](#试题与答案分开) · [引文](#带引用的短稿)
 
 下列预览来自本仓库原稿的实际 PDF 页面。点击图片查看大图。命令从仓库根目录运行，字号与换行会随机器字体有所变化。所有样例仅演示写法和排版。
 
@@ -35,6 +35,38 @@ uv run scripts/build_doc.py examples/lesson.md --template examples/seminar.json 
 
 ```bash
 uv run scripts/build_doc.py examples/lesson.md --template out/seminar.docx --preview out/from-word.png
+```
+
+## 字体与提示块选型
+
+> 同一份课程讲义，想对比不同字体搭配和无框提示块风格，去掉传统左竖线带来的模板感。
+
+在 Markdown 中使用标准 GitHub 提醒语法：
+
+```markdown
+> [!TIP]
+> **检查每一步是否有进展。** 已经确认 $a[m]$ 太小，就可以排除它。令 $l=m+1$，区间长度 $r-l$ 才会严格减小。
+```
+
+通过 `--callout-style`（或在 YAML 中写 `callout_style:`）即可在 5 种印刷风格间切换；默认采用 `surface`（无框暖纸底纹 + `◆` 微符号）：
+
+```bash
+# 切换提示块风格：surface（默认）| hanging | rule | frame | leftbar
+uv run scripts/build_doc.py examples/lesson.md --format pdf --callout-style hanging -o out/lesson-hanging
+uv run scripts/build_doc.py examples/lesson.md --format pdf --callout-style rule -o out/lesson-rule
+
+# 同稿一键横向对比多种字体方案（支持 classic / editorial / modern / book / wenkai）
+uv run scripts/build_doc.py examples/lesson.md --compare classic,editorial,book,wenkai --preview out/font-compare.png
+```
+
+<a href="previews/callouts.png"><img src="previews/callouts.png" width="760" alt="surface、hanging、rule、frame 四种提示块样式的实际 PDF 渲染效果对比"></a>
+
+若希望保留某个预设的整体结构、仅替换个别部位的字体，可在 YAML 元数据中单项覆盖（自动扫描系统与用户字体目录）：
+
+```yaml
+font_pack: editorial
+quote_font: LXGW WenKai     # 仅替换提示块与引文字体
+body_font: Source Han Serif SC
 ```
 
 ## 试题与答案分开
