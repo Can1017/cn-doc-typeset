@@ -4,6 +4,7 @@
 # dependencies = ["pymupdf>=1.24", "pypdfium2", "pillow"]
 # ///
 """Scan pages for common layout issues and render selected previews."""
+
 from __future__ import annotations
 import argparse
 import json
@@ -182,8 +183,12 @@ def main():
     ap.add_argument("--report", type=Path, help="保存全页检查报告 JSON")
     ap.add_argument("--strict", action="store_true", help="发现待复查项时返回退出码 2")
     ap.add_argument(
-        "--require-internal-links", action="store_true",
+        "--require-internal-links",
+        action="store_true",
         help="要求至少一个能解析到本文页面的跳转链接，缺少时返回退出码 2",
+    )
+    ap.add_argument(
+        "--zh-lines", action="store_true", help="提示中文行首行尾的可疑标点"
     )
     args = ap.parse_args()
     if not math.isfinite(args.scale) or args.scale <= 0:
@@ -195,13 +200,24 @@ def main():
 
     flagged = []
     missing_links = False
-    if args.pages == "auto" or args.report or args.strict or args.require_internal_links:
+    if (
+        args.pages == "auto"
+        or args.report
+        or args.strict
+        or args.require_internal_links
+        or args.zh_lines
+    ):
         from pdf_audit import audit
 
         try:
-            result = audit(pdf_path)
+            result = audit(pdf_path, zh_lines=args.zh_lines)
         except ImportError:
-            if args.report or args.strict or args.require_internal_links:
+            if (
+                args.report
+                or args.strict
+                or args.require_internal_links
+                or args.zh_lines
+            ):
                 ap.error("生成报告或严格检查请安装 pymupdf")
             print("未安装 pymupdf，将渲染所有页供人工复查")
             args.pages = "all"

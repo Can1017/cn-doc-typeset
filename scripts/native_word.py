@@ -1,10 +1,47 @@
 """Native macOS export for DOCX files generated in the current build only."""
 
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
+
+
+@contextmanager
+def staging_paths():
+    """Reuse only an opt-in, private, otherwise empty Word working directory."""
+    location = os.environ.get("CN_DOC_WORD_DIR")
+    if not location:
+        with tempfile.TemporaryDirectory(prefix="cnprint") as folder:
+            src = Path(folder) / (Path(folder).name + ".docx")
+            yield src, src.with_suffix(".pdf")
+        return
+    root = Path(location).expanduser()
+    if not root.is_absolute() or root.is_symlink() or root.resolve() == Path.home():
+        raise ValueError(
+            "CN_DOC_WORD_DIR 应是独立的绝对目录路径，不能使用符号链接或主目录"
+        )
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if (
+        root.stat().st_uid != os.getuid()
+        or root.stat().st_mode & 0o077
+        or any(root.iterdir())
+    ):
+        raise ValueError(
+            "Word 工作目录必须为空且仅当前用户可访问，请指定一个新的专用路径"
+        )
+    with tempfile.NamedTemporaryFile(
+        dir=root, prefix="cnprint", suffix=".docx", delete=False
+    ) as f:
+        src = Path(f.name)
+    dest = src.with_suffix(".pdf")
+    try:
+        yield src, dest
+    finally:
+        src.unlink(missing_ok=True)
+        dest.unlink(missing_ok=True)
 
 
 def render(docx, pdf):
@@ -17,10 +54,7 @@ def render(docx, pdf):
         or not Path("/Applications/Microsoft Word.app").is_dir()
     ):
         raise ValueError("原生导出需要 macOS 上已完成首次启动的 Microsoft Word")
-    with tempfile.TemporaryDirectory(prefix="cnprint") as folder:
-        root = Path(folder)
-        src = root / (root.name + ".docx")
-        dest = src.with_suffix(".pdf")
+    with staging_paths() as (src, dest):
         sample = Document(docx)
         # Avoid global prompts. Request only TOC page refreshes on this copy.
         for node in sample.settings.element.xpath("./w:updateFields"):

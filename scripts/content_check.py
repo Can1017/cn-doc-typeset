@@ -122,7 +122,7 @@ def track_text(doc):
     ]
 
 
-def check_tracked(doc, original, labels):
+def check_tracked(doc, original, callout_prefix):
     current = dict(track_text(doc))
     for i, (node, before) in enumerate(original, 1):
         after = current.get(node)
@@ -130,7 +130,7 @@ def check_tracked(doc, original, labels):
             continue
         expected = re.sub(
             r"^\s*ADMONITIONTAG(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\s*",
-            lambda m: labels[m[1]][0] + "：",
+            lambda m: callout_prefix(m[1]),
             before,
         )
         if before.strip() == "CNDOCPAGEBREAKTOKEN":

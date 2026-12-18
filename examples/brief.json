@@ -1,0 +1,14 @@
+{
+  "min_chars": 90,
+  "max_chars": 350,
+  "headings": ["先看两个时段", "还缺什么证据"],
+  "required": ["发车间隔"],
+  "avoid": ["证明了客流增长"],
+  "evidence": [
+    {
+      "claim": "早班发车前记录到 12 人，晚班发车前记录到 18 人",
+      "source": "observations.txt",
+      "quote": "早班发车前记录到 12 人，晚班发车前记录到 18 人。"
+    }
+  ]
+}

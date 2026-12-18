@@ -3,9 +3,10 @@
 import re
 from collections import Counter
 from pathlib import Path
+from unicodedata import normalize
 
 import pymupdf
-from pdf_audit import audit
+from pdf_audit import audit, internal_page, visible_links
 
 
 def metrics(path):
@@ -22,41 +23,129 @@ def metrics(path):
     return score, report
 
 
+def table_headers(page, lines):
+    """Recognize a row between two full-width rules; keep its text and column positions."""
+    bars = sorted(
+        {
+            round(r.y0)
+            for obj in page.get_drawings()
+            if (r := obj["rect"]).height < 2 and r.width > page.rect.width * 0.5
+        }
+    )
+    for start, end in zip(bars, bars[1:]):
+        if not 10 <= end - start <= 45:
+            continue
+        cells = [
+            (i, round(x), text)
+            for i, (x, center, text) in enumerate(lines)
+            if start < center < end and text
+        ]
+        if len({x for _, x, _ in cells}) >= 2:
+            yield tuple((x, t) for _, x, t in cells), [i for i, _, _ in cells]
+
+
 def body(path):
-    # Exclude running heads/feet and whitespace introduced by line wrapping.
+    """Ignore changed TOC folios only for a complete, verified sequence of jumps."""
     with pymupdf.open(path) as doc:
-        parts = []
+        outline = [
+            (level, re.sub(r"\s+", "", title), page)
+            for level, title, page in doc.get_toc()
+            if level <= 3
+        ]
+        names = doc.resolve_names()
+        parts, images, rows, links = [], [], [], []
+        prior = set()
+        repeats = []
         for page in doc:
-            for x, y, _, bottom, text, *_ in page.get_text("blocks"):
-                if bottom > page.rect.height * 0.08 and y < page.rect.height * 0.92:
-                    parts.append(re.sub(r"\s+", "", text))
-        return "".join(parts), sum(len(p.get_image_info()) for p in doc)
+            page_lines = []
+            offset = len(parts)
+            jumps = []
+            for link in visible_links(page):
+                dest = internal_page(link, names, len(doc))
+                links.append((link["kind"], link.get("uri"), bool(dest)))
+                if dest:
+                    rect = link["from"]
+                    jumps.append(((rect.y0 + rect.y1) / 2, dest))
+            lines = page.get_text(
+                "dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+            )["blocks"]
+            for line in (line for block in lines for line in block.get("lines", [])):
+                _, y, _, bottom = line["bbox"]
+                text = "".join(span["text"] for span in line["spans"])
+                if bottom <= page.rect.height * 0.08 or y >= page.rect.height * 0.92:
+                    continue
+                raw = re.sub(r"\s+", "", text)
+                match = re.fullmatch(r"(.+?)\.{4,}\u2060?(\d+)", raw)
+                if match and outline:
+                    destinations = [
+                        dest for center, dest in jumps if y <= center <= bottom
+                    ]
+                    if len(destinations) == 1:
+                        rows.append(
+                            (len(parts), match[1], int(match[2]), destinations[0])
+                        )
+                page_lines.append((line["bbox"][0], (y + bottom) / 2, raw))
+                parts.append(raw)
+            current = set()
+            for signature, indices in table_headers(page, page_lines):
+                current.add(signature)
+                if indices[0] == 0 and signature in prior:
+                    # Pagination can move an identical continuation header. Still
+                    # compare every occurrence, independently of its position.
+                    repeats.append(signature)
+                    for i in indices:
+                        parts[offset + i] = ""
+            prior = current
+            images.extend(img["digest"] for img in page.get_image_info(hashes=True))
+        if (
+            rows
+            and len(rows) == len(outline)
+            and all(
+                target == physical
+                and printed == physical - outline[0][2] + 1
+                and normalize("NFKC", title).endswith(normalize("NFKC", heading))
+                for (_, title, printed, target), (_, heading, physical) in zip(
+                    rows, outline
+                )
+            )
+        ):
+            for index, title, _, _ in rows:
+                parts[index] = title
+        return "".join(parts), images, links, [entry[:2] for entry in outline], repeats
 
 
-def balance(pdf, compile_trial):
+def balance(pdf, compile_trial, gentle_trial=None):
     score, report = metrics(pdf)
     if not any(score[:3]):
-        return
-    candidate = Path(pdf).with_name("trial.pdf")
-    compile_trial(candidate)
-    new_score, trial = metrics(candidate)
+        return False
 
     def risks(data):
         return Counter(w for row in data["pages"] for w in row["warnings"])
 
-    if (
-        new_score < score
-        and risks(trial) <= risks(report)
-        and trial["total"] <= report["total"]
-        and trial["internal_links"] >= report["internal_links"]
-        and trial["links"] >= report["links"]
-        and body(pdf) == body(candidate)
-    ):
-        candidate.replace(pdf)
-        print(f"分页优化通过  {report['total']} → {trial['total']} 页")
-        return True
-    else:
-        print("分页试排未能确认改善，保留原版")
+    candidate = Path(pdf).with_name("trial.pdf")
+    for name, render in (("轻度", gentle_trial), ("紧凑", compile_trial)):
+        if render is None:
+            continue
+        render(candidate)
+        new_score, trial = metrics(candidate)
+        if new_score >= score or trial["total"] > report["total"]:
+            reason = "评分或页数未改善"
+        elif not risks(trial) <= risks(report):
+            reason = "出现新增风险"
+        elif (
+            trial["internal_links"] < report["internal_links"]
+            or trial["links"] < report["links"]
+        ):
+            reason = "链接减少"
+        elif body(pdf) != body(candidate):
+            reason = "正文、图像、链接或大纲存在差异"
+        else:
+            candidate.replace(pdf)
+            print(f"分页优化通过（{name}）  {report['total']} → {trial['total']} 页")
+            return True
+        print(f"{name}试排未采用，{reason}")
+    print("分页试排未能确认改善，保留原版")
+    return False
 
 
 def balance_word(docx, pdf, render):

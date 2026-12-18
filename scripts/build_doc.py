@@ -793,7 +793,13 @@ def build_pdf(
     body_style = profile.get("body", {})
     leading = "1.30em"
     text_edges = ""
-    if compact:
+    heading_gaps = [(36, 18), (26, 13), (20, 10)]
+    if compact == "gentle":
+        heading_gaps = [(32, 16), (23, 11), (18, 9)]
+        leading = "1.24em"
+        par_spacing = "1.37em" if first_indent != "0pt" else "1.59em"
+    elif compact:
+        heading_gaps = [(29, 14), (21, 10), (16, 8)]
         leading = "1.18em"
         par_spacing = "1.32em" if first_indent != "0pt" else "1.50em"
     if "line" in body_style:
@@ -1151,7 +1157,7 @@ def build_pdf(
 #show heading.where(level: 1): it => {{
   set text({text_format("h1", heading_fonts, "16pt", "bold", accent)})
   set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
-  block(above: {profile.get("h1",{}).get("before",29 if compact else 36)}pt, below: {profile.get("h1",{}).get("after",14 if compact else 18)}pt, sticky: true, width: 100%)[
+  block(above: {profile.get("h1",{}).get("before",heading_gaps[0][0])}pt, below: {profile.get("h1",{}).get("after",heading_gaps[0][1])}pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
   ]
 }}
@@ -1159,7 +1165,7 @@ def build_pdf(
 #show heading.where(level: 2): it => {{
   set text({text_format("h2", heading_fonts, "14pt", "bold", accent)})
   set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
-  block(above: {profile.get("h2",{}).get("before",21 if compact else 26)}pt, below: {profile.get("h2",{}).get("after",10 if compact else 13)}pt, sticky: true, width: 100%)[
+  block(above: {profile.get("h2",{}).get("before",heading_gaps[1][0])}pt, below: {profile.get("h2",{}).get("after",heading_gaps[1][1])}pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
   ]
 }}
@@ -1167,7 +1173,7 @@ def build_pdf(
 #show heading.where(level: 3): it => {{
   set text({text_format("h3", heading_fonts, "12.5pt", "bold", accent)})
   set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
-  block(above: {profile.get("h3",{}).get("before",16 if compact else 20)}pt, below: {profile.get("h3",{}).get("after",8 if compact else 10)}pt, sticky: true, width: 100%)[
+  block(above: {profile.get("h3",{}).get("before",heading_gaps[2][0])}pt, below: {profile.get("h3",{}).get("after",heading_gaps[2][1])}pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
   ]
 }}
@@ -1743,6 +1749,10 @@ def build_docx(
         set_section_pgnum(sec0, fmt="decimal", start=1)
         sec0.different_first_page_header_footer = False
 
+    def callout_prefix(kind):
+        label = ADMONITION_META[kind][0]
+        return f"{label}：" if eff_callout_style == "leftbar" else f"◆ {label}  "
+
     # Style body paragraphs
     in_refs = False
     target_img_emu = int(Mm(printable_mm * 0.96))
@@ -1778,10 +1788,9 @@ def build_docx(
             ppr_a.append(new_el("shd", val="clear", color="auto", fill=fill_hex))
             if eff_callout_style == "leftbar":
                 set_para_border(p, left={"sz": 20, "space": 10, "color": hex_col})
-                r_lbl = p.add_run(f"{label}：")
             else:
                 set_para_border(p)
-                r_lbl = p.add_run(f"◆ {label}  ")
+            r_lbl = p.add_run(callout_prefix(kind))
             set_font(r_lbl, 11.0, ch=CH_HEAD, bold=True, color=hex_col)
             p._p.insert(1 if p._p.pPr is not None else 0, r_lbl._r)
             for run in p.runs:
@@ -1944,7 +1953,7 @@ def build_docx(
         from word_template import apply_details
         apply_details(d,details,opts["cover"])
     if check_text:
-        check_tracked(d, tracked, ADMONITION_META)
+        check_tracked(d, tracked, callout_prefix)
     result = word_layout.inventory(d)
     changed = [key for key in original if result[key] != original[key]]
     if changed:
@@ -2126,7 +2135,8 @@ def main():
         build_pdf(in_md,dest,**options)
         if args.balance:
             from layout_review import balance
-            balance(dest, lambda path: build_pdf(in_md, path, compact=True, **options))
+            balance(dest, lambda path: build_pdf(in_md, path, compact=True, **options),
+                    gentle_trial=lambda path: build_pdf(in_md, path, compact="gentle", **options))
 
     if args.verify_pdf:
         from content_check import compare_pdf

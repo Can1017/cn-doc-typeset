@@ -6,7 +6,9 @@ import re
 def visible_links(page):
     # A page break inside a linked block can leave an extra zero-height
     # annotation. It has a destination but no clickable area.
-    return [link for link in page.get_links() if not (link["from"] & page.rect).is_empty]
+    return [
+        link for link in page.get_links() if not (link["from"] & page.rect).is_empty
+    ]
 
 
 def internal_page(link, names, total):
@@ -31,7 +33,24 @@ def internal_page(link, names, total):
     return None
 
 
-def audit(path):
+def chinese_line_issues(blocks):
+    for block in blocks:
+        for line in block.get("lines", []):
+            spans = line["spans"]
+            text = "".join(s["text"] for s in spans).strip()
+            if (
+                len(text) < 4
+                or not re.search(r"[一-鿿]", text)
+                or any(
+                    re.search("math|mono|courier|menlo", s["font"], re.I) for s in spans
+                )
+            ):
+                continue
+            if text[0] in "，。！？；：、）】》」』”’" or text[-1] in "（【《「『“‘":
+                yield f"检查行首行尾标点（距页顶约 {round(line['bbox'][1])} 磅）"
+
+
+def audit(path, zh_lines=False):
     import pymupdf as fitz
 
     pages = []
@@ -43,7 +62,8 @@ def audit(path):
         for i, page in enumerate(doc):
             links = visible_links(page)
             targets = [
-                dest for link in links
+                dest
+                for link in links
                 if (dest := internal_page(link, names, n)) is not None
             ]
             reasons = set()
@@ -56,6 +76,8 @@ def audit(path):
                 flags=fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES,
                 clip=fitz.INFINITE_RECT(),
             )["blocks"]
+            if zh_lines:
+                warnings.update(chinese_line_issues(blocks))
             spans = [
                 s
                 for b in blocks

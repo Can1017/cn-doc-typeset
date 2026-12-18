@@ -2,7 +2,7 @@
 name: cn-doc-typeset
 description: >-
   撰写、修订和排版中文或中英双语报告、方案、讲义、试卷与论文，尤其适合需要
-  Markdown、Word、PDF 成品，指定 Word 或 PDF 范文版式，或填写有占位符的 DOCX 表单。
+  审核作业要求、引用来源或修订差异，交付 Markdown、Word、PDF 成品，指定 Word 或 PDF 范文版式，或填写有占位符的 DOCX 表单。
   Use for formatted writing and template-based document delivery. Skip ordinary chat rewrites,
   arbitrary PDF editing and tracked changes on an existing Word file.
 ---
@@ -16,11 +16,12 @@ description: >-
 | 用户要做什么 | 采取的动作 |
 |---|---|
 | 新写、扩写或润色 | 读[写作指南](references/writing_and_style_guide.md)。先判断读者要理解什么或做什么。按请求控制修改范围 |
+| 邮件、周报、会议纪要、作业要求或润色核对 | 读[日常写作和证据复核](references/daily_writing.md)。用户只要文字时直接提供文稿 |
 | 只排版已有稿 | 保留数字、文字、公式和引用。发现内容疑点单列告知，避免顺手改写 |
 | 直接调用，没提模板 | 按文体选内置预设。无需寻找或索要模板 |
 | 提供附件作为资料 | 用其内容。只有明确要求仿照版式时才用 `--template` |
 | 借用范文版式或复用命名模板 | 读[模板操作说明](references/template_workflow.md)，先看识别值。有必要时预览，检查回退样式。仅在需要复用时保存 |
-| 保留表单结构并填写 | 读[固定表单说明](references/template_workflow.md#填写固定-word-表单)。先列字段。缺少实际值时不要编造。无占位符的表单或需要修订痕迹时用原生 Word 编辑流程 |
+| 保留表单结构并填写 | 读[固定表单说明](references/template_workflow.md#填写固定-word-表单)。先列字段。要在原模板保留校徽、文本框、奇偶页格式并填入多段正文，用独立的 `{{正文}}` 段和 `fill_docx.py --body`。缺少实际值时不要编造。无占位符的表单或需要修订痕迹时用原生 Word 编辑流程 |
 
 信息充分就直接写。若缺少关键证据、读者或决定会实质改变结论，优先查已有材料，再合并询问。用户只要文稿或评审时，交付相应结果即可。
 
@@ -54,6 +55,7 @@ uv run scripts/build_doc.py draft.md --bibliography sources.bib -o out/result
 
 遇到以下需求时读[高级功能与限制](references/advanced.md)。保留用户明确指定的样式和分页。
 
+- 有提交规范或来源清单时用 `review_writing.py --brief`。修订前后用 `--against` 检查重要变化。只使用真实要求，摘录匹配后还要看上下文。检查中文标点可给 `inspect_pdf.py` 加 `--zh-lines`。
 - 多版本选版用 `--compare classic,modern,book --preview out/styles.png`，可混入模板路径。套用 Word 封面、页眉页脚、表格或编号时，在 `--template` 后加 `--deep-template`。
 - 需要优化短页或孤立标题时对内置版式用 `--balance`。要求 Microsoft Word 实测时在 Mac 上用 `--pdf-engine word`，确认运行成功并查看实际页面。
 - 公式和图表联动用 `--crossrefs` 及[标记示例](examples/research.md)。已有手写编号的稿件先区分引用和题注，避免重复编号。

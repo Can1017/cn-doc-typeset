@@ -81,6 +81,16 @@ uv run scripts/build_doc.py examples/lesson.md --compare classic,modern,examples
 
 [高级功能和完整命令](references/advanced.md)涵盖多版预览、智能分页、Word 深度模板、Mac 上的 Word 原生导出、成品内容核对和学术交叉引用。所有新功能按需开启。[查看带公式、表格与文献的原稿](examples/research.md)及[排版样张](docs/previews/research.png)。
 
+## 日常写作与提交前检查
+
+[邮件、纪要、周报、课程论文及复习资料的写法](references/daily_writing.md) · [在原 Word 模板中填入正文](references/template_workflow.md#保留原-word-模板并插入正文)
+
+```bash
+uv run scripts/review_writing.py examples/research.md --brief examples/brief.json --strict
+```
+
+检查字数要求、指定标题、术语和本地证据摘录。润色后可加 `--against 原稿.md` 查看数字、限定词、公式和文献键变化。摘录匹配仍需结合原文判断结论。
+
 ## 测试
 
 [场景测试说明](docs/testing.md)列出了测试范围和复现命令。测试在临时目录运行示例。GitHub Actions 在 Linux 上额外验证 LibreOffice。完整命令参数见 `uv run scripts/build_doc.py --help`。

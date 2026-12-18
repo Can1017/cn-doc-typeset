@@ -48,9 +48,9 @@ uv run scripts/build_doc.py examples/lesson.md --balance -o out/balanced
 uv run scripts/build_doc.py examples/practice_exam.md --balance --pdf-engine libreoffice -o out/paired
 ```
 
-对内置版式生成 PDF 时，先检查短页、疑似孤立标题、代码跨页和其他页面风险。有提示时最多再排一次。Typst 调整行距和标题间距，Word 路径适度收紧段前段后，保留字号、页边距和显式分页。沿用标题跟随、短表聚合及长表跨页规则。
+对内置版式生成 PDF 时，先检查短页、疑似孤立标题、代码跨页和其他页面风险。有提示时 Typst 依次尝试轻度与紧凑版，首个通过便停止。Word 路径只试排一次。Typst 调整行距和标题间距，Word 路径适度收紧段前段后，保留字号、页边距和显式分页。沿用标题跟随、短表聚合及长表跨页规则。
 
-仅当检查评分改善、各类风险次数和总页数没有增加、链接数量没有减少、抽取正文与图片数一致时采用候选版。检查会忽略页眉页脚区域和空白差异。摘要、参考文献单独成页可能是合理安排，短页提示需结合原稿判断。试排不与指定模板或多版预览混用。
+仅当检查评分改善、各类风险次数和总页数没有增加、链接数量没有减少、抽取正文与图片数一致时采用候选版。检查会忽略页眉页脚区域和空白差异。比较图像摘要和大纲。只有完整目录的条目、跳转页和正文页码逐项匹配，才忽略点线后的页码变化。相邻页同列位置的重复表头单独核对内容和次数。摘要、参考文献单独成页可能是合理安排，短页提示需结合原稿判断。试排不与指定模板或多版预览混用。
 
 默认引擎只优化 Typst PDF。选择 `--pdf-engine libreoffice` 或 `--pdf-engine word` 时，从 DOCX 试排，采用的 Word 与 PDF 来自同一版。遇到渲染错误会中止，不覆盖已有正式输出。
 
@@ -64,6 +64,10 @@ uv run scripts/inspect_pdf.py out/native.pdf --pages all --report out/native.jso
 仅支持 macOS 上安装在应用程序目录且已完成首次启动的 Microsoft Word。使用本地 Word 脚本接口打开本次生成的独立临时副本，重新分页、更新目录页码、导出并扫描 PDF。不会自动改动 Word 的全局设置，临时刷新结果不会写回正式 DOCX。
 
 macOS 可能要求自动化许可，Word 也可能提示访问本次 `cnprint…` 临时文件夹。核对路径后仅允许本次目录。试排第二份时可能再次提示。权限不足或超时会报错，不会悄悄换引擎。若只要某页图像可改用 `--preview out/page.png --preview-page 4`。
+
+批量导出时可为当前命令指定 `CN_DOC_WORD_DIR="$HOME/.cache/cn-doc-typeset/word-stage"`，放在 `uv run` 前。脚本创建或复用仅当前用户可访问的空目录，每次仍用独立随机文件名，完成后仅清理本次副本。系统可能再次询问权限，Word 最近列表可能留下临时文件名。不要指定项目目录或下载目录。默认不复用。
+
+可用 `uv run scripts/inspect_pdf.py out/native.pdf --zh-lines --pages all` 提示疑似行首闭标点或行尾开标点。提示包含页码和距页顶的位置。分栏、短表格和 PDF 文字拆分可能导致误报，需看实际页面。
 
 检查公式和目录时同时看实际页面。Word PDF 的下标文字提取可能不准确，目录也可能仅显示页码。交付电子版时用 `inspect_pdf.py --require-internal-links` 检查并复核每项的目标。
 
