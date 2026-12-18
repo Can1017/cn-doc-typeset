@@ -17,19 +17,96 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 
-# Cross-platform CJK + Latin font fallback chains for Typst
-BODY_FONTS = (
-    '("Times New Roman", "Liberation Serif", "Songti SC", "SimSun", '
-    '"Noto Serif CJK SC", "Source Han Serif SC", "PingFang SC", "Hiragino Sans GB")'
-)
-HEADING_FONTS = (
-    '("Times New Roman", "Liberation Sans", "Heiti SC", "SimHei", '
-    '"Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "Hiragino Sans GB")'
-)
-CODE_FONTS = (
-    '("Menlo", "JetBrains Mono", "Consolas", "DejaVu Sans Mono", '
-    '"Heiti SC", "Noto Sans CJK SC", "Microsoft YaHei", "Hiragino Sans GB")'
-)
+# Curated cross-platform CJK + Latin + Math font packs for Typst & Word
+# Each pack gracefully degrades across macOS, Windows, and Linux CI.
+FONT_PACKS: Dict[str, Dict[str, str]] = {
+    "classic": {
+        "body": '("STIX Two Text", "Times New Roman", "Liberation Serif", "Songti SC", "SimSun", "Source Han Serif SC", "Noto Serif CJK SC", "PingFang SC")',
+        "heading": '("STIX Two Text", "Times New Roman", "Liberation Sans", "Heiti SC", "SimHei", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei")',
+        "quote": '("STIX Two Text", "Times New Roman", "Kaiti SC", "KaiTi", "STKaiti", "LXGW WenKai", "霞鶩文楷", "Songti SC", "Noto Serif CJK SC")',
+        "code": '("Menlo", "JetBrains Mono", "Consolas", "DejaVu Sans Mono", "Source Han Sans SC", "Heiti SC", "Noto Sans CJK SC")',
+        "math": '("STIX Two Math", "New Computer Modern Math")',
+        "docx_body_mac": "Songti SC",
+        "docx_body_win": "SimSun",
+        "docx_head_mac": "Heiti SC",
+        "docx_head_win": "SimHei",
+    },
+    "editorial": {
+        "body": '("Charter", "Georgia", "Liberation Serif", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun")',
+        "heading": '("Avenir Next", "Helvetica Neue", "Liberation Sans", "Source Han Sans SC", "Noto Sans CJK SC", "PingFang SC", "Heiti SC")',
+        "quote": '("Charter", "LXGW WenKai", "霞鶩文楷", "Kaiti SC", "KaiTi", "Source Han Serif SC", "Noto Serif CJK SC")',
+        "code": '("JetBrains Mono", "SF Mono", "Menlo", "Consolas", "DejaVu Sans Mono", "Source Han Sans SC", "Noto Sans CJK SC")',
+        "math": '("STIX Two Math", "New Computer Modern Math")',
+        "docx_body_mac": "Source Han Serif SC",
+        "docx_body_win": "SimSun",
+        "docx_head_mac": "Source Han Sans SC",
+        "docx_head_win": "Microsoft YaHei",
+    },
+    "modern": {
+        "body": '("Inter", "Helvetica Neue", "Liberation Sans", "Source Han Sans SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei")',
+        "heading": '("Inter", "Avenir Next", "Helvetica Neue", "Liberation Sans", "Source Han Sans SC", "Noto Sans CJK SC", "PingFang SC")',
+        "quote": '("Inter", "Helvetica Neue", "Source Han Sans SC", "Noto Sans CJK SC", "PingFang SC")',
+        "code": '("JetBrains Mono", "SF Mono", "Menlo", "Consolas", "DejaVu Sans Mono", "Source Han Sans SC", "Noto Sans CJK SC")',
+        "math": '("STIX Two Math", "New Computer Modern Math")',
+        "docx_body_mac": "Source Han Sans SC",
+        "docx_body_win": "Microsoft YaHei",
+        "docx_head_mac": "Source Han Sans SC",
+        "docx_head_win": "Microsoft YaHei",
+    },
+    "book": {
+        "body": '("Palatino", "Baskerville", "Liberation Serif", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun")',
+        "heading": '("Palatino", "Baskerville", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun")',
+        "quote": '("Palatino", "LXGW WenKai", "霞鶩文楷", "Kaiti SC", "FangSong", "Source Han Serif SC", "Noto Serif CJK SC")',
+        "code": '("Menlo", "Consolas", "DejaVu Sans Mono", "Source Han Sans SC", "Noto Sans CJK SC")',
+        "math": '("STIX Two Math", "New Computer Modern Math")',
+        "docx_body_mac": "Source Han Serif SC",
+        "docx_body_win": "SimSun",
+        "docx_head_mac": "Source Han Serif SC",
+        "docx_head_win": "SimSun",
+    },
+    "wenkai": {
+        "body": '("Charter", "LXGW WenKai", "霞鶩文楷", "Kaiti SC", "KaiTi", "Source Han Serif SC", "Noto Serif CJK SC")',
+        "heading": '("Avenir Next", "Source Han Sans SC", "LXGW WenKai", "霞鶩文楷", "Noto Sans CJK SC", "PingFang SC")',
+        "quote": '("LXGW WenKai", "霞鶩文楷", "Kaiti SC", "Source Han Serif SC", "Noto Serif CJK SC")',
+        "code": '("LXGW WenKai Mono", "JetBrains Mono", "SF Mono", "Menlo", "Consolas", "Source Han Sans SC", "Noto Sans CJK SC")',
+        "math": '("STIX Two Math", "New Computer Modern Math")',
+        "docx_body_mac": "LXGW WenKai",
+        "docx_body_win": "KaiTi",
+        "docx_head_mac": "Source Han Sans SC",
+        "docx_head_win": "Microsoft YaHei",
+    },
+}
+
+# Backward-compatible default aliases
+BODY_FONTS = FONT_PACKS["classic"]["body"]
+HEADING_FONTS = FONT_PACKS["classic"]["heading"]
+QUOTE_FONTS = FONT_PACKS["classic"]["quote"]
+CODE_FONTS = FONT_PACKS["classic"]["code"]
+MATH_FONTS = FONT_PACKS["classic"]["math"]
+
+
+def _prepend_typst_font(custom: str, fallback_tuple: str) -> str:
+    """Prepend a user-specified font name (or comma-separated list) ahead of a Typst font tuple."""
+    names = [n.strip().strip('"\'') for n in custom.split(",") if n.strip().strip('"\'')]
+    if not names:
+        return fallback_tuple
+    inner = fallback_tuple.strip()
+    if inner.startswith("(") and inner.endswith(")"):
+        inner = inner[1:-1]
+    prefix = ", ".join(f'"{n.replace(chr(34), "")}"' for n in names)
+    return f"({prefix}, {inner})"
+
+
+def discover_user_font_paths() -> List[str]:
+    """Return existing user/system custom font directories so Typst always discovers newly installed fonts."""
+    candidates = [
+        Path.home() / "Library" / "Fonts",
+        Path("/Library/Fonts"),
+        Path.home() / ".local" / "share" / "fonts",
+        Path.home() / ".fonts",
+        Path("/usr/local/share/fonts"),
+    ]
+    return [str(p) for p in candidates if p.is_dir()]
 
 ADMONITION_META = {
     "NOTE": ("注", 'rgb("#2563EB")', 'rgb("#EFF6FF")', "2563EB", "EFF6FF"),
@@ -49,6 +126,7 @@ PRESETS: Dict[str, Dict[str, object]] = {
     "academic": {
         "mode": "academic",
         "theme": "black",
+        "font_pack": "classic",
         "indent": "2em",
         "toc": True,
         "cover": False,
@@ -59,6 +137,7 @@ PRESETS: Dict[str, Dict[str, object]] = {
     "tech": {
         "mode": "doc",
         "theme": "slate",
+        "font_pack": "modern",
         "indent": "0pt",
         "toc": None,
         "cover": False,
@@ -69,6 +148,7 @@ PRESETS: Dict[str, Dict[str, object]] = {
     "notes": {
         "mode": "academic",
         "theme": "slate",
+        "font_pack": "editorial",
         "indent": "2em",
         "toc": True,
         "cover": False,
@@ -79,6 +159,7 @@ PRESETS: Dict[str, Dict[str, object]] = {
     "exam": {
         "mode": "doc",
         "theme": "black",
+        "font_pack": "classic",
         "indent": "2em",
         "toc": False,
         "cover": False,
@@ -89,6 +170,7 @@ PRESETS: Dict[str, Dict[str, object]] = {
     "memo": {
         "mode": "doc",
         "theme": "slate",
+        "font_pack": "modern",
         "indent": "2em",
         "toc": False,
         "cover": False,
@@ -111,6 +193,7 @@ def resolve_options(
     indent_opt: str = "auto",
     header_opt: str = "auto",
     theme_opt: str = "auto",
+    font_pack_opt: str = "auto",
     numbering_opt: str = "auto",
     cover_opt: str = "auto",
     highlight_opt: str = "auto",
@@ -138,6 +221,19 @@ def resolve_options(
         eff_theme = str(pdef["theme"])
     else:
         eff_theme = "black"
+
+    # font_pack
+    fm_fp = meta.get("font_pack", meta.get("font-pack", "")).strip().lower()
+    if font_pack_opt != "auto":
+        eff_font_pack = font_pack_opt
+    elif fm_fp and fm_fp != "auto":
+        eff_font_pack = fm_fp
+    elif pdef.get("font_pack"):
+        eff_font_pack = str(pdef["font_pack"])
+    else:
+        eff_font_pack = "classic"
+    if eff_font_pack not in FONT_PACKS:
+        raise ValueError(f"无效的字体方案 `{eff_font_pack}`，可选: {', '.join(FONT_PACKS)}")
 
     # indent (default 2em = 2 Chinese characters unless explicitly overridden or tech preset)
     fm_indent = meta.get("indent")
@@ -208,6 +304,7 @@ def resolve_options(
         "preset": eff_preset,
         "mode": eff_mode,
         "theme": eff_theme,
+        "font_pack": eff_font_pack,
         "indent": first_indent,
         "toc": use_toc,
         "header": use_header,
@@ -342,7 +439,11 @@ def fix_typst_relation_subscripts(typ_src: str) -> str:
     return re.sub(r"\$[^$]+\$", _fix_math, typ_src)
 
 
-def style_typst_admonitions(typ_src: str) -> str:
+def style_typst_admonitions(
+    typ_src: str,
+    heading_fonts: str = HEADING_FONTS,
+    quote_fonts: str = QUOTE_FONTS,
+) -> str:
     """Turn `#quote(block: true)[ADMONITIONTAGKIND ...]` into authoritative subtle-tint left-bar callouts."""
     def _repl(m: re.Match) -> str:
         kind = m.group(1)
@@ -357,8 +458,8 @@ def style_typst_admonitions(typ_src: str) -> str:
             f'inset: (left: 12pt, right: 12pt, y: 9pt), '
             f'stroke: (left: 2.5pt + {color}))['
             f'#set par(first-line-indent: 0pt, leading: 1.24em, spacing: 1.0em, justify: true)\n'
-            f'#text(font: {HEADING_FONTS}, weight: "bold", size: 11pt, fill: {color})[{label}：]'
-            f'#text(size: 11pt, fill: rgb("#1F2937"))[{body}]]'
+            f'#text(font: {heading_fonts}, weight: "bold", size: 11pt, fill: {color})[{label}：]'
+            f'#text(font: {quote_fonts}, size: 11pt, fill: rgb("#1F2937"))[{body}]]'
         )
 
     return re.sub(
@@ -545,6 +646,7 @@ def build_pdf(
     indent_opt: str = "auto",
     header_opt: str = "auto",
     theme: str = "auto",
+    font_pack: str = "auto",
     numbering_opt: str = "auto",
     cover_opt: str = "auto",
     highlight_opt: str = "auto",
@@ -591,6 +693,7 @@ def build_pdf(
         indent_opt=indent_opt,
         header_opt=header_opt,
         theme_opt=theme,
+        font_pack_opt=font_pack,
         numbering_opt=numbering_opt,
         cover_opt=cover_opt,
         highlight_opt=highlight_opt,
@@ -598,6 +701,13 @@ def build_pdf(
     eff_preset = str(opts["preset"])
     eff_mode = str(opts["mode"])
     eff_theme = str(opts["theme"])
+    eff_font_pack = str(opts["font_pack"])
+    fp = FONT_PACKS[eff_font_pack]
+    body_fonts = _prepend_typst_font(meta.get("body_font", ""), fp["body"])
+    heading_fonts = _prepend_typst_font(meta.get("heading_font", ""), fp["heading"])
+    quote_fonts = _prepend_typst_font(meta.get("quote_font", ""), fp["quote"])
+    code_fonts = _prepend_typst_font(meta.get("code_font", ""), fp["code"])
+    math_fonts = _prepend_typst_font(meta.get("math_font", ""), fp["math"])
     first_indent = str(opts["indent"])
     use_toc = bool(opts["toc"])
     use_header = bool(opts["header"])
@@ -663,7 +773,7 @@ def build_pdf(
 
     raw_typ = raw_typ.replace("#horizontalrule", "")
     raw_typ = re.sub(r"^\s*CNDOCPAGEBREAKTOKEN\s*$", "#pagebreak()", raw_typ, flags=re.M)
-    raw_typ = style_typst_admonitions(raw_typ)
+    raw_typ = style_typst_admonitions(raw_typ, heading_fonts=heading_fonts, quote_fonts=quote_fonts)
     raw_typ = fix_typst_relation_subscripts(raw_typ)
 
     if strip_first_h1_in_typ:
@@ -710,7 +820,7 @@ def build_pdf(
         return (
             f'#block(sticky: true, above: 16pt, below: 8pt, width: 100%)'
             f'[#set par(first-line-indent: 0pt, justify: false)\n'
-            f'#align(center)[#text(font: {HEADING_FONTS}, '
+            f'#align(center)[#text(font: {heading_fonts}, '
             f'weight: "bold", size: 10.5pt, fill: {accent})[{inner}]]]{trailing}'
         )
 
@@ -758,7 +868,7 @@ def build_pdf(
         )
         cover_title_size = "22pt" if _visual_len(doc_title) >= 28 else "25pt"
         cover_sub_typ = (
-            f'#v(14pt)\n    #text(font: {BODY_FONTS}, size: 15pt, fill: rgb("#333333"))[{typ_literal(doc_sub)}]'
+            f'#v(14pt)\n    #text(font: {body_fonts}, size: 15pt, fill: rgb("#333333"))[{typ_literal(doc_sub)}]'
             if doc_sub
             else ""
         )
@@ -767,7 +877,7 @@ def build_pdf(
   #set par(first-line-indent: 0pt, justify: false, leading: 1.2em)
   #align(center)[
     #v(24pt)
-    #text(font: {HEADING_FONTS}, size: {cover_title_size}, weight: "bold", fill: {accent})[{typ_literal(doc_title)}]
+    #text(font: {heading_fonts}, size: {cover_title_size}, weight: "bold", fill: {accent})[{typ_literal(doc_title)}]
     {cover_sub_typ}
   ]
   {cover_meta_grid}
@@ -781,12 +891,12 @@ def build_pdf(
     title_vlen = _visual_len(doc_title)
     doc_title_size = "18pt" if title_vlen >= 38 else ("20pt" if title_vlen >= 32 else "22pt")
     title_sub_typ = (
-        f'#v(8pt)\n  #text({text_format("subtitle", BODY_FONTS, "14pt", "regular", "black")})[{typ_literal(doc_sub)}]'
+        f'#v(8pt)\n  #text({text_format("subtitle", body_fonts, "14pt", "regular", "black")})[{typ_literal(doc_sub)}]'
         if doc_sub
         else ""
     )
     title_meta_typ = (
-        f'#v(8pt)\n  #text(font: {BODY_FONTS}, size: 11.5pt, fill: rgb("#444444"))[{typ_literal(meta_line)}]'
+        f'#v(8pt)\n  #text(font: {body_fonts}, size: 11.5pt, fill: rgb("#444444"))[{typ_literal(meta_line)}]'
         if meta_line
         else ""
     )
@@ -797,7 +907,7 @@ def build_pdf(
 #v({profile.get("title",{}).get("before",6)}pt)
 #align({title_align})[
   #set par(first-line-indent: 0pt, justify: false)
-  #text({text_format("title", HEADING_FONTS, doc_title_size, "bold", accent)})[{typ_literal(doc_title)}]
+  #text({text_format("title", heading_fonts, doc_title_size, "bold", accent)})[{typ_literal(doc_title)}]
   {title_sub_typ}
   {title_meta_typ}
 ]
@@ -831,7 +941,7 @@ def build_pdf(
 #v(20pt)
 #align(center)[
   #set par(first-line-indent: 0pt, justify: false)
-  #text(font: {HEADING_FONTS}, size: 16pt, weight: "bold", fill: {accent})[摘　　要]
+  #text(font: {heading_fonts}, size: 16pt, weight: "bold", fill: {accent})[摘　　要]
 ]
 #v(10pt)
 
@@ -847,19 +957,19 @@ def build_pdf(
             front_sections += f"""
 #align(center)[
   #set par(first-line-indent: 0pt, justify: false)
-  #text(font: {HEADING_FONTS}, size: 16pt, weight: "bold", fill: {accent})[目　　录]
+  #text(font: {heading_fonts}, size: 16pt, weight: "bold", fill: {accent})[目　　录]
 ]
 #v(18pt)
 #show outline.entry.where(level: 1): it => {{
-  set text(font: {HEADING_FONTS}, weight: "bold", size: 11.5pt, fill: black)
+  set text(font: {heading_fonts}, weight: "bold", size: 11.5pt, fill: black)
   block(above: 15pt, below: 5pt, width: 100%)[#it]
 }}
 #show outline.entry.where(level: 2): it => {{
-  set text(font: {BODY_FONTS}, size: 11pt, fill: black)
+  set text(font: {body_fonts}, size: 11pt, fill: black)
   block(above: 7pt, below: 3pt, width: 100%)[#it]
 }}
 #show outline.entry.where(level: 3): it => {{
-  set text(font: {BODY_FONTS}, size: 10.5pt, fill: rgb("#222222"))
+  set text(font: {body_fonts}, size: 10.5pt, fill: rgb("#222222"))
   block(above: 5pt, below: 2pt, width: 100%)[#it]
 }}
 #set par(first-line-indent: 0pt, leading: 1.35em, spacing: 0.55em)
@@ -935,7 +1045,7 @@ def build_pdf(
 #set document(title: "{escape_typst_str(doc_title)}")
 
 #set text(
-  {text_format("body", BODY_FONTS, "12pt", "regular", "black")},
+  {text_format("body", body_fonts, "12pt", "regular", "black")},
   {text_edges}
   lang: "zh",
 )
@@ -949,7 +1059,7 @@ def build_pdf(
 
 // Headings: authoritative stepped hierarchy (H1 > H2 > H3 > body paragraph) with strong Law of Proximity
 #show heading.where(level: 1): it => {{
-  set text({text_format("h1", HEADING_FONTS, "16pt", "bold", accent)})
+  set text({text_format("h1", heading_fonts, "16pt", "bold", accent)})
   set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
   block(above: {profile.get("h1",{}).get("before",36)}pt, below: {profile.get("h1",{}).get("after",18)}pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
@@ -957,7 +1067,7 @@ def build_pdf(
 }}
 
 #show heading.where(level: 2): it => {{
-  set text({text_format("h2", HEADING_FONTS, "14pt", "bold", accent)})
+  set text({text_format("h2", heading_fonts, "14pt", "bold", accent)})
   set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
   block(above: {profile.get("h2",{}).get("before",26)}pt, below: {profile.get("h2",{}).get("after",13)}pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
@@ -965,7 +1075,7 @@ def build_pdf(
 }}
 
 #show heading.where(level: 3): it => {{
-  set text({text_format("h3", HEADING_FONTS, "12.5pt", "bold", accent)})
+  set text({text_format("h3", heading_fonts, "12.5pt", "bold", accent)})
   set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
   block(above: {profile.get("h3",{}).get("before",20)}pt, below: {profile.get("h3",{}).get("after",10)}pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
@@ -984,7 +1094,7 @@ def build_pdf(
 }}
 #show table: set text(size: 9.6pt, fill: black)
 #show table: set par(first-line-indent: 0pt, leading: 0.82em, justify: false)
-#show table.cell.where(y: 0): set text(font: {HEADING_FONTS}, weight: "bold", fill: {accent})
+#show table.cell.where(y: 0): set text(font: {heading_fonts}, weight: "bold", fill: {accent})
 
 // Figures & Captions (respect explicit widths, guard tall diagrams with 175mm max height)
 #show figure.where(kind: image): it => {{
@@ -993,7 +1103,7 @@ def build_pdf(
     #align(center)[#box(height: auto)[#it.body]]
     #if it.caption != none [
       #v(7pt)
-      #align(center)[#text(font: {HEADING_FONTS}, size: 10.5pt, weight: "bold", fill: black)[#it.caption.body]]
+      #align(center)[#text(font: {heading_fonts}, size: 10.5pt, weight: "bold", fill: black)[#it.caption.body]]
     ]
   ]
 }}
@@ -1013,10 +1123,10 @@ def build_pdf(
   }})
 }}
 
-// Restrained Blockquotes (clean subtle left bar, no heavy textbook shaded box)
+// Restrained Blockquotes (clean subtle left bar, editorial quote typeface)
 #show quote.where(block: true): it => {{
   set par(first-line-indent: 0pt, leading: 1.2em, justify: true)
-  set text(size: 11pt, fill: rgb("#333333"))
+  set text(font: {quote_fonts}, size: 11pt, fill: rgb("#333333"))
   block(
     above: 12pt,
     below: 12pt,
@@ -1028,7 +1138,7 @@ def build_pdf(
 
 // Clean Code Blocks (keep short snippets <= 24 lines intact on one page; allow long scripts to break)
 #show raw.where(block: true): it => {{
-  set text(font: {CODE_FONTS}, size: 8.6pt, fill: black)
+  set text(font: {code_fonts}, size: 8.6pt, fill: black)
   set par(first-line-indent: 0pt, leading: 0.78em, justify: false)
   let is-long = it.text.split("\\n").len() > 24
   block(
@@ -1041,7 +1151,7 @@ def build_pdf(
     inset: (x: 9pt, y: 8pt),
   )[#it]
 }}
-#show raw.where(block: false): set text(font: {CODE_FONTS}, size: 10.0pt, fill: black)
+#show raw.where(block: false): set text(font: {code_fonts}, size: 10.0pt, fill: black)
 
 // Footnotes
 #set footnote.entry(
@@ -1052,7 +1162,8 @@ def build_pdf(
 #show footnote.entry: set text(size: 9pt, fill: black)
 #show footnote.entry: set par(first-line-indent: 0pt, leading: 0.85em)
 
-// Display Math
+// Math Typography (STIX Two Math / New Computer Modern Math)
+#show math.equation: set text(font: {math_fonts})
 #show math.equation.where(block: true): it => {{
   block(above: 16pt, below: 16pt, width: 100%)[#align(center)[#it]]
 }}
@@ -1070,7 +1181,12 @@ def build_pdf(
     try:
         with source:
             source.write(full_typ)
-        pdf_bytes = typst.compile(str(tmp_typ), root=str(input_md.parent))
+        extra_fonts = discover_user_font_paths()
+        pdf_bytes = typst.compile(
+            str(tmp_typ),
+            root=str(input_md.parent),
+            font_paths=extra_fonts if extra_fonts else None,
+        )
         output_pdf.write_bytes(pdf_bytes)
     finally:
         if tmp_typ.exists():
@@ -1078,7 +1194,7 @@ def build_pdf(
 
     print(
         f"[PDF] Built: {output_pdf} "
-        f"(preset={eff_preset}, mode={eff_mode}, toc={use_toc}, cover={use_cover}, "
+        f"(preset={eff_preset}, font_pack={eff_font_pack}, mode={eff_mode}, toc={use_toc}, cover={use_cover}, "
         f"numbering={use_numbering}, indent={first_indent}, theme={eff_theme}, highlight={use_highlight})"
     )
 
@@ -1098,6 +1214,7 @@ def build_docx(
     indent_opt: str = "auto",
     header_opt: str = "auto",
     theme: str = "auto",
+    font_pack: str = "auto",
     margin_tb: float = 28.0,
     margin_lr: float = 30.0,
     layout=None,
@@ -1137,9 +1254,12 @@ def build_docx(
         indent_opt=indent_opt,
         header_opt=header_opt,
         theme_opt=theme,
+        font_pack_opt=font_pack,
         numbering_opt=numbering_opt, cover_opt=cover_opt, highlight_opt=highlight_opt,
     )
     eff_theme = str(opts["theme"])
+    eff_font_pack = str(opts["font_pack"])
+    fp = FONT_PACKS[eff_font_pack]
     use_toc = bool(opts["toc"])
     use_header = bool(opts["header"])
     indent = str(opts["indent"]).lower()
@@ -1152,8 +1272,8 @@ def build_docx(
     GRAY_HDR = "333333"
     GRAY_RULE = "94A3B8"
     CODE_BG = "FAFAFA"
-    CH_BODY = "Songti SC" if sys.platform == "darwin" else "SimSun"
-    CH_HEAD = "Heiti SC" if sys.platform == "darwin" else "SimHei"
+    CH_BODY = meta.get("body_font", "").strip() or (fp["docx_body_mac"] if sys.platform == "darwin" else fp["docx_body_win"])
+    CH_HEAD = meta.get("heading_font", "").strip() or (fp["docx_head_mac"] if sys.platform == "darwin" else fp["docx_head_win"])
 
     def new_el(tag: str, **kw):
         el = OxmlElement("w:" + tag)
@@ -1736,6 +1856,8 @@ def main():
     ap.add_argument("--indent", default="auto", help="段落首行缩进：auto（默认中文 2em，tech 预设 0pt）、2em、0pt/off")
     ap.add_argument("--header", choices=("auto", "on", "off"), default="auto", help="是否显示页眉（默认 auto）")
     ap.add_argument("--theme", choices=("auto", "black", "slate"), default="auto", help="配色主题：auto、black（纯黑经典）或 slate（深灰蓝科技）")
+    ap.add_argument("--font-pack", choices=("auto", "classic", "editorial", "modern", "book", "wenkai"), default="auto",
+                    help="字体方案：auto（随预设）、classic（经典国标）、editorial（思源宋+思源黑）、modern（全思源黑）、book（典雅全衬线）、wenkai（霞鹜文楷笔记）")
     ap.add_argument("--margin-tb", type=float, default=28.0, help="上下页边距 mm（默认 28）")
     ap.add_argument("--margin-lr", type=float, default=30.0, help="左右页边距 mm（默认 30）")
     ap.add_argument("--bibliography", type=Path, help="使用本地 BibTeX、BibLaTeX 或 CSL JSON 文献库解析 [@key]")
@@ -1840,6 +1962,7 @@ def main():
         indent_opt=args.indent,
         header_opt=args.header,
         theme=args.theme,
+        font_pack=args.font_pack,
         numbering_opt=args.numbering,
         cover_opt=args.cover,
         highlight_opt=args.highlight,
