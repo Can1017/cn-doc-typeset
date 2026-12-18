@@ -50,6 +50,15 @@ uv run scripts/build_doc.py draft.md --bibliography sources.bib -o out/result
 
 默认输出两种格式。按需加 `--format pdf`、`--format docx` 或 `--preview out/page.png`。只做预览时不写正式文档。可选元数据有 title、subtitle、org、author、date、preset、mode、theme、indent、toc、cover、header、numbering 和 highlight。用简单单行值。元数据开关写 true 或 false，命令行用 on 或 off。可用 `--help` 查询。
 
+## 按需增强
+
+遇到以下需求时读[高级功能与限制](references/advanced.md)。保留用户明确指定的样式和分页。
+
+- 多版本选版用 `--compare classic,modern,book --preview out/styles.png`，可混入模板路径。套用 Word 封面、页眉页脚、表格或编号时，在 `--template` 后加 `--deep-template`。
+- 需要优化短页或孤立标题时对内置版式用 `--balance`。要求 Microsoft Word 实测时在 Mac 上用 `--pdf-engine word`，确认运行成功并查看实际页面。
+- 公式和图表联动用 `--crossrefs` 及[标记示例](examples/research.md)。已有手写编号的稿件先区分引用和题注，避免重复编号。
+- 要求核对成品时对同参数原稿分别运行 `--verify-docx 文件.docx` 或 `--verify-pdf 文件.pdf`。PDF 重建核对只用于 Typst 成品。
+
 ## 交付前
 
 1. **内容**。假设读者看不到对话，核对稿件能否独立回答关键问题。核实数字、出处、条件和不确定性。原稿检查仅提示常见结构问题。

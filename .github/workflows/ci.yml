@@ -30,3 +30,4 @@ jobs:
           .venv/bin/python tests/test_template.py
           .venv/bin/python tests/test_workflows.py
           .venv/bin/python tests/test_writing.py
+          .venv/bin/python tests/test_advanced.py

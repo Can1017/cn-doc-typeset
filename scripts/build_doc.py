@@ -15,6 +15,8 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from zipfile import BadZipFile
+from xml.etree.ElementTree import ParseError
 
 
 # Curated cross-platform CJK + Latin + Math font packs for Typst & Word
@@ -654,6 +656,8 @@ def build_pdf(
     margin_lr: float = 30.0,
     layout=None,
     citation_args=(),
+    crossrefs=False,
+    compact=False,
 ) -> None:
     import typst
 
@@ -727,6 +731,9 @@ def build_pdf(
     body_style = profile.get("body", {})
     leading = "1.30em"
     text_edges = ""
+    if compact:
+        leading = "1.18em"
+        par_spacing = "1.32em" if first_indent != "0pt" else "1.50em"
     if "line" in body_style:
         size = body_style.get("pt",12)
         points = body_style["exact"] or body_style.get("at_least")
@@ -761,6 +768,7 @@ def build_pdf(
             str(prep_md_path),
             "--from=markdown+tex_math_dollars+footnotes+pipe_tables+implicit_figures+fenced_code_blocks+link_attributes",
             "--to=typst",
+            *(["--lua-filter", str(Path(__file__).with_name("crossrefs.lua"))] if crossrefs else []),
             *citation_args,
             "--wrap=none",
             "-o",
@@ -771,6 +779,14 @@ def build_pdf(
         subprocess.run(pandoc_cmd, check=True)
         raw_typ = body_typ.read_text(encoding="utf-8")
 
+    if crossrefs:
+        # Pandoc precedes labeled spans with a zero-width space.
+        raw_typ = re.sub(r"^\u200b(表 \d+)(<CnReftab\d+>)", r"\1\2", raw_typ, flags=re.M)
+        raw_typ = re.sub(
+            r"^(\$ [^\n]+ \$)\n+\u200b(式（\d+）<CnRefeq\d+>)$",
+            r"#block(breakable: false, width: 100%)[#align(center)[\1]\n#align(right)[\2]]",
+            raw_typ, flags=re.M,
+        )
     raw_typ = raw_typ.replace("#horizontalrule", "")
     raw_typ = re.sub(r"^\s*CNDOCPAGEBREAKTOKEN\s*$", "#pagebreak()", raw_typ, flags=re.M)
     raw_typ = style_typst_admonitions(raw_typ, heading_fonts=heading_fonts, quote_fonts=quote_fonts)
@@ -811,6 +827,13 @@ def build_pdf(
         f'\n#pagebreak()\n#set heading(numbering: none)\n#set par(first-line-indent: (amount: {first_indent}, all: true), hanging-indent: 0pt, leading: 1.30em, spacing: {par_spacing})\n#set text(size: 12pt)\n= 附录',
         main_typ,
     )
+
+    if crossrefs:
+        main_typ = re.sub(
+            r"^(表 [0-9]+<CnReftab[0-9]+>.*)$",
+            r"#block(sticky: true, width: 100%)[#align(center)[#strong[\1]]]",
+            main_typ, flags=re.M,
+        )
 
     # Numbered table captions: ONLY match lines directly preceding a #figure( table block
     # (prevents normal prose sentences like "表 1 汇总了..." from ever being styled as captions!)
@@ -1061,7 +1084,7 @@ def build_pdf(
 #show heading.where(level: 1): it => {{
   set text({text_format("h1", heading_fonts, "16pt", "bold", accent)})
   set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
-  block(above: {profile.get("h1",{}).get("before",36)}pt, below: {profile.get("h1",{}).get("after",18)}pt, sticky: true, width: 100%)[
+  block(above: {profile.get("h1",{}).get("before",29 if compact else 36)}pt, below: {profile.get("h1",{}).get("after",14 if compact else 18)}pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
   ]
 }}
@@ -1069,7 +1092,7 @@ def build_pdf(
 #show heading.where(level: 2): it => {{
   set text({text_format("h2", heading_fonts, "14pt", "bold", accent)})
   set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
-  block(above: {profile.get("h2",{}).get("before",26)}pt, below: {profile.get("h2",{}).get("after",13)}pt, sticky: true, width: 100%)[
+  block(above: {profile.get("h2",{}).get("before",21 if compact else 26)}pt, below: {profile.get("h2",{}).get("after",10 if compact else 13)}pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
   ]
 }}
@@ -1077,7 +1100,7 @@ def build_pdf(
 #show heading.where(level: 3): it => {{
   set text({text_format("h3", heading_fonts, "12.5pt", "bold", accent)})
   set par(first-line-indent: 0pt, justify: false, leading: 1.05em)
-  block(above: {profile.get("h3",{}).get("before",20)}pt, below: {profile.get("h3",{}).get("after",10)}pt, sticky: true, width: 100%)[
+  block(above: {profile.get("h3",{}).get("before",16 if compact else 20)}pt, below: {profile.get("h3",{}).get("after",8 if compact else 10)}pt, sticky: true, width: 100%)[
     #if it.numbering != none {{ counter(heading).display(it.numbering) }}#it.body
   ]
 }}
@@ -1219,6 +1242,8 @@ def build_docx(
     margin_lr: float = 30.0,
     layout=None,
     citation_args=(),
+    crossrefs=False,
+    check_text=False,
     numbering_opt: str = "auto",
     cover_opt: str = "auto",
     highlight_opt: str = "auto",
@@ -1396,6 +1421,7 @@ def build_docx(
                 str(prep_md_path),
                 "--from=markdown+tex_math_dollars+footnotes+pipe_tables+implicit_figures+fenced_code_blocks+link_attributes",
                 "--to=docx",
+                *(["--lua-filter", str(Path(__file__).with_name("crossrefs.lua"))] if crossrefs else []),
                 *citation_args,
                 f"--resource-path={input_md.parent}",
                 *([] if opts["highlight"] else ["--syntax-highlighting=none"]),
@@ -1411,6 +1437,9 @@ def build_docx(
             if any((t.text or "").strip().startswith("TOC ") for t in item.iter(qn("w:instrText"))):
                 d.element.body.remove(item)
         original = word_layout.inventory(d)
+        if check_text:
+            from content_check import track_text, check_tracked
+            tracked = track_text(d)
         if not meta.get("title"):
             primary = [p for p in d.paragraphs if p.style.name == "Heading 1"]
             # Some Pandoc writers put bookmark nodes before the first paragraph.
@@ -1479,7 +1508,8 @@ def build_docx(
     headings_for_toc: List[Tuple[int, str, str]] = []
     first_h1 = None
     bm_id = max([99] + [int(n.get(qn("w:id"))) for n in d.element.xpath("//w:bookmarkStart")]) + 1
-    for p, lvl, txt in word_layout.headings(d, opts["numbering"]):
+    details = (layout or {}).get("word", {})
+    for p, lvl, txt in word_layout.headings(d, opts["numbering"], details.get("numbering", [])):
         bm_name = f"_Toc_{bm_id}"
         ppr = p._p.find(qn("w:pPr"))
         b_start = new_el("bookmarkStart", id=str(bm_id), name=bm_name)
@@ -1702,7 +1732,14 @@ def build_docx(
             pf.left_indent = Pt(24)
             pf.first_line_indent = Pt(-24)
             continue
+        if crossrefs and p._p.xpath('./w:bookmarkStart[contains(@w:name,"CnRefeq")]'):
+            p.alignment = A.RIGHT
+            pf.first_line_indent = Pt(0)
+            pf.space_before = Pt(0)
+            continue
         if p._p.xpath("./m:oMathPara"):
+            if crossrefs and p._p.xpath('following-sibling::*[1]/w:bookmarkStart[contains(@w:name,"CnRefeq")]'):
+                pf.keep_with_next = True
             p.alignment = A.CENTER
             pf.first_line_indent = Pt(0)
             pf.space_before = Pt(6)
@@ -1828,6 +1865,11 @@ def build_docx(
     if layout:
         from layout_template import apply_word
         apply_word(d, layout, page)
+    if details:
+        from word_template import apply_details
+        apply_details(d,details,opts["cover"])
+    if check_text:
+        check_tracked(d, tracked, ADMONITION_META)
     result = word_layout.inventory(d)
     changed = [key for key in original if result[key] != original[key]]
     if changed:
@@ -1865,9 +1907,17 @@ def main():
     ap.add_argument("--template", type=Path, help="提取并应用版式（.docx/.dotx/文本型 .pdf/.json/@名称）")
     ap.add_argument("--save-layout", metavar="@NAME",help="将 --template 提取的版式另存为 @名称 或 JSON 文件")
     ap.add_argument("--list-templates",action="store_true",help="列出本地版式库")
-    ap.add_argument("--preview",type=Path,metavar="FILE.png",help="只预览首页，不写正式文档")
+    ap.add_argument("--preview",type=Path,metavar="FILE.png",help="默认预览首页，不写正式文档")
+    ap.add_argument("--compare", help="搭配 --preview，逗号分隔 2 至 5 个字体方案或模板路径")
+    ap.add_argument("--preview-page", type=int, default=1, help="预览指定物理页")
+    verify = ap.add_mutually_exclusive_group()
+    verify.add_argument("--verify-pdf", type=Path, help="仅核对已有 Typst PDF 与同参数原稿重建结果")
+    verify.add_argument("--verify-docx", type=Path, help="仅核对现有 DOCX 与同参数原稿重建结果")
+    ap.add_argument("--balance", action="store_true", help="对 PDF 试排并按检查结果选择分页")
+    ap.add_argument("--crossrefs", action="store_true", help="解析公式、表格、图片标签和文内引用")
+    ap.add_argument("--deep-template", action="store_true", help="从 Word 范文提取封面、页眉页脚、表格和标题编号样式")
     ap.add_argument("--refresh-toc", action="store_true", help="用 LibreOffice 实际分页回填 Word 目录")
-    ap.add_argument("--pdf-engine", choices=("typst","libreoffice"),default="typst",help="默认 Typst，也可从生成的 Word 导出")
+    ap.add_argument("--pdf-engine", choices=("typst","libreoffice","word"),default="typst",help="默认 Typst，可用 LibreOffice 或 macOS Microsoft Word")
     args = ap.parse_args()
     from layout_template import library, reference, extract, save_layout
     if args.list_templates:
@@ -1882,6 +1932,25 @@ def main():
     if args.preview and (args.preview.suffix.lower()!=".png" or args.format=="docx"):
         ap.error("--preview 需要 PNG 路径及 PDF 输出模式")
 
+    checking = args.verify_docx or args.verify_pdf
+    if checking and (args.output or args.preview or args.save_layout or args.refresh_toc or (args.balance and args.verify_docx) or args.pdf_engine != "typst"):
+        ap.error("仅核对成品，不接受输出选项")
+    if checking and not checking.is_file():
+        ap.error("找不到待核对的成品")
+    if args.deep_template and not args.template:
+        ap.error("--deep-template 需要提供 --template")
+    if args.balance and (args.format == "docx" or args.template):
+        ap.error("--balance 用于内置版式的 PDF 输出，以免改变自定义模板间距")
+    if args.pdf_engine == "word" and (args.format == "docx" or args.refresh_toc):
+        ap.error("Word 原生导出要求 PDF 输出，且不与 LibreOffice 刷新混用")
+    if args.preview_page < 1 or (args.preview_page != 1 and not args.preview):
+        ap.error("--preview-page 需要 --preview 和正数页码")
+    if args.compare is not None:
+        variants = [x.strip() for x in args.compare.split(",")]
+        if (not args.preview or args.pdf_engine != "typst" or args.balance or args.preview.exists()
+                or not 2 <= len(variants) <= 5 or len(set(variants)) != len(variants)
+                or args.template or not all(variants)):
+            ap.error("--compare 需要 2 至 5 个不同的字体方案或模板，搭配 Typst 和新 --preview 路径，不与 --balance、--template 混用")
     in_md = Path(args.input).resolve()
     if not in_md.is_file():
         raise SystemExit(f"输入文件不存在: {in_md}")
@@ -1902,15 +1971,13 @@ def main():
         ap.error("输出路径与输入文件冲突")
     layout = None
     if args.template:
-        from zipfile import BadZipFile
-        from xml.etree.ElementTree import ParseError
         try:
             ref = reference(args.template).resolve()
-            if ref in (out_pdf.resolve(),out_docx.resolve()):
+            if not checking and ref in (out_pdf.resolve(),out_docx.resolve()):
                 ap.error("参考模板与输出文件不能重名，请指定另一个 -o")
             if not ref.is_file():
                 ap.error(f"找不到参考模板 {ref}")
-            layout = extract(ref)
+            layout = extract(ref, deep=args.deep_template)
             page = dict(width=210, height=297, left=args.margin_lr, right=args.margin_lr,
                         top=args.margin_tb, bottom=args.margin_tb)
             page.update(layout["page"])
@@ -1923,6 +1990,12 @@ def main():
             ap.error(f"无法使用模板 {e}")
     citation_args = []
     raw = in_md.read_text(encoding="utf-8")
+    if layout and layout.get("word"):
+        meta, body = parse_frontmatter(raw)
+        for key in ("header","cover","numbering"):
+            if (getattr(args,key)=="auto" and key not in meta and layout["word"].get(key)
+                and not (key=="numbering" and re.search(r"^#{1,3}\s+\d",body,re.M))):
+                setattr(args,key,"on")
     if not args.bibliography:
         if re.search(r"\[\s*-?@\w", raw):
             # Confirm with the same Markdown parser to exclude code, literals and examples.
@@ -1956,6 +2029,7 @@ def main():
             citation_args.extend(["--csl", str(args.csl.expanduser().resolve())])
     options = dict(
         citation_args=citation_args,
+        crossrefs=args.crossrefs,
         preset=args.preset,
         mode=args.mode,
         toc_opt=args.toc,
@@ -1970,6 +2044,26 @@ def main():
         margin_lr=args.margin_lr,
         layout=layout,
     )
+    def typeset_pdf(dest):
+        build_pdf(in_md,dest,**options)
+        if args.balance:
+            from layout_review import balance
+            balance(dest, lambda path: build_pdf(in_md, path, compact=True, **options))
+
+    if args.verify_pdf:
+        from content_check import compare_pdf
+        with tempfile.TemporaryDirectory() as folder:
+            expected = Path(folder) / "expected.pdf"
+            typeset_pdf(expected)
+            compare_pdf(expected, args.verify_pdf)
+        return
+    if args.verify_docx:
+        from content_check import compare
+        with tempfile.TemporaryDirectory() as folder:
+            expected = Path(folder) / "expected.docx"
+            build_docx(in_md, expected, check_text=True, **options)
+            compare(expected, args.verify_docx)
+        return
     target_dir = args.preview.parent if args.preview else out_pdf.parent
     target_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
@@ -1978,19 +2072,57 @@ def main():
         # Stage both formats so failed validation doesn't replace a previous output.
         pdf = Path(folder)/"result.pdf"
         docx = Path(folder)/"result.docx"
-        if keep_word or args.pdf_engine=="libreoffice":
+        if args.compare:
+            from layout_review import gallery
+            def variant_pdf(index,name):
+                dest = Path(folder) / f"variant{index}.pdf"
+                if name in FONT_PACKS:
+                    build_pdf(in_md, dest, **dict(options, font_pack=name))
+                    return dest, name
+                try:
+                    profile = extract(reference(name))
+                except (OSError, ValueError, BadZipFile, ParseError, KeyError) as e:
+                    ap.error(f"第 {index+1} 个模板无法使用 {e}")
+                dims = dict(width=210, height=297, left=args.margin_lr, right=args.margin_lr,
+                            top=args.margin_tb, bottom=args.margin_tb)
+                dims.update(profile["page"])
+                if min(dims["width"]-dims["left"]-dims["right"],dims["height"]-dims["top"]-dims["bottom"])<40:
+                    ap.error("模板可用版心小于 40 mm")
+                profile["page"] = dims
+                print(f"Template {index+1}  {name}")
+                build_pdf(in_md,dest,**dict(options,layout=profile))
+                return dest, f"Template {index+1}"
+            gallery(args.preview, variants, args.preview_page, variant_pdf)
+            print(f"预览已保存 {args.preview}")
+            return
+        if keep_word or args.pdf_engine in ("libreoffice","word"):
             build_docx(in_md, docx, **options)
         from_word = need_pdf and args.pdf_engine=="libreoffice"
         if from_word or (args.refresh_toc and keep_word):
             from word_layout import render_with_toc
             render_with_toc(docx,pdf if from_word else Path(folder)/"word.pdf")
-        if need_pdf and not from_word:
-            build_pdf(in_md, pdf, **options)
+        if args.pdf_engine == "word":
+            from native_word import render
+            from pdf_audit import audit
+            render(docx, pdf)
+            if args.balance:
+                from layout_review import balance_word
+                balance_word(docx,pdf,render)
+            for row in audit(pdf)["pages"]:
+                if row["warnings"]:
+                    print(f"Word 第 {row['page']} 页待复核", *row["warnings"])
+        elif from_word and args.balance:
+            from layout_review import balance_word
+            balance_word(docx,pdf,render_with_toc)
+        elif need_pdf and not from_word:
+            typeset_pdf(pdf)
         if args.preview:
             import pymupdf
             with pymupdf.open(pdf) as src:
-                src[0].get_pixmap(matrix=pymupdf.Matrix(1.7,1.7)).save(str(args.preview))
-                print(f"预览第 1 页，共 {len(src)} 页  {args.preview}")
+                if args.preview_page > len(src):
+                    ap.error(f"只有 {len(src)} 页")
+                src[args.preview_page-1].get_pixmap(matrix=pymupdf.Matrix(1.7,1.7)).save(str(args.preview))
+                print(f"预览第 {args.preview_page} 页，共 {len(src)} 页  {args.preview}")
             return
         for enabled,source,target in [(keep_word,docx,out_docx),(need_pdf,pdf,out_pdf)]:
             if enabled:
@@ -2007,5 +2139,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except (OSError, ValueError, BadZipFile) as exc:
+        raise SystemExit(str(exc)) from None
     except subprocess.CalledProcessError as exc:
         raise SystemExit(f"{Path(exc.cmd[0]).name} 运行失败，请检查上方诊断信息") from None

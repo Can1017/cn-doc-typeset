@@ -20,7 +20,7 @@ def element(tag, **attrs):
     return e
 
 
-def heading_list(doc):
+def heading_list(doc, patterns):
     """Create a real three-level Word list, separate from Pandoc lists."""
     root = doc.part.numbering_part.element
     aid = 1 + max(
@@ -38,7 +38,12 @@ def heading_list(doc):
             ("start", 1),
             ("numFmt", "decimal"),
             ("suff", "space"),
-            ("lvlText", ".".join("%" + str(j + 1) for j in range(i + 1))),
+            (
+                "lvlText",
+                patterns[i]
+                if i < len(patterns)
+                else ".".join("%" + str(j + 1) for j in range(i + 1)),
+            ),
             ("lvlJc", "left"),
         ]:
             lvl.append(element(name, val=val))
@@ -54,8 +59,8 @@ def heading_list(doc):
     return nid
 
 
-def headings(doc, numbering):
-    list_id = heading_list(doc) if numbering else None
+def headings(doc, numbering, patterns=()):
+    list_id = heading_list(doc, patterns) if numbering else None
     counters = [0] * 3
     styles = {f"Heading {i}": i for i in (1, 2, 3)}
     for p in doc.paragraphs:
@@ -71,7 +76,12 @@ def headings(doc, numbering):
             seq.get_or_add_numId().val = list_id
             counters[lvl - 1] += 1
             counters[lvl:] = [0] * (3 - lvl)
-            text = ".".join(map(str, counters[:lvl])) + "　" + text
+            number = ".".join(map(str, counters[:lvl]))
+            if lvl <= len(patterns):
+                number = patterns[lvl - 1]
+                for i, n in enumerate(counters, 1):
+                    number = number.replace("%" + str(i), str(n))
+            text = number + "　" + text
         yield p, lvl, text
 
 
@@ -130,12 +140,20 @@ def modern_word_layout(doc):
     compat = settings.find(qn("w:compat"))
     if compat is None:
         compat = element("compat")
-        settings.insert_element_before(compat, "w:docVars", "w:rsids", "m:mathPr", "w:themeFontLang")
+        settings.insert_element_before(
+            compat, "w:docVars", "w:rsids", "m:mathPr", "w:themeFontLang"
+        )
     for old in compat.findall(qn("w:compatSetting")):
         if old.get(qn("w:name")) == "compatibilityMode":
             compat.remove(old)
-    compat.append(element("compatSetting", name="compatibilityMode",
-                          uri="http://schemas.microsoft.com/office/word", val=15))
+    compat.append(
+        element(
+            "compatSetting",
+            name="compatibilityMode",
+            uri="http://schemas.microsoft.com/office/word",
+            val=15,
+        )
+    )
 
 
 def refresh_on_open(doc):
@@ -143,7 +161,9 @@ def refresh_on_open(doc):
     update = settings.find(qn("w:updateFields"))
     if update is None:
         update = element("updateFields")
-        settings.insert_element_before(update, "w:compat", "w:docVars", "w:rsids", "m:mathPr")
+        settings.insert_element_before(
+            update, "w:compat", "w:docVars", "w:rsids", "m:mathPr"
+        )
     update.set(qn("w:val"), "true")
 
 

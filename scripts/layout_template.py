@@ -73,16 +73,20 @@ def props(el):
     return result
 
 
-def word_profile(path):
+def word_profile(path, deep=False):
     with ZipFile(path) as z:
+        return _read_word_profile(z, deep)
 
-        def read(name):
-            if z.getinfo(name).file_size > 32 * 1024**2:
-                raise ValueError("模板 XML 超过 32 MiB")
-            return XML.fromstring(z.read(name))
 
-        styles = read("word/styles.xml")
-        doc = read("word/document.xml")
+def _read_word_profile(z, deep):
+    def read(name):
+        if z.getinfo(name).file_size > 32 * 1024**2:
+            raise ValueError("模板 XML 超过 32 MiB")
+        return XML.fromstring(z.read(name))
+
+    styles = read("word/styles.xml")
+    doc = read("word/document.xml")
+
     body = doc.find(W + "body")
     sections = list(body.iter(W + "sectPr"))
     profile = {"source": "Word", "page": {}, "notes": []}
@@ -128,6 +132,12 @@ def word_profile(path):
     for k, role in roles.items():
         if role and role not in profile and (role != "body" or k == default):
             profile[role] = resolve(k)
+    if deep:
+        from word_template import extract_details
+
+        profile["word"] = extract_details(
+            read, set(z.namelist()), body, sections, resolve, roles, ids
+        )
     samples = {}
     index = 0
     for p in body.findall(W + "p"):
@@ -213,12 +223,16 @@ def pdf_profile(path):
         return result
 
 
-def extract(path):
+def extract(path, deep=False):
     ext = Path(path).suffix.lower()
+    if deep and ext not in (".docx", ".dotx", ".json"):
+        raise ValueError("深度模板需要 DOCX、DOTX 或已保存的 Word 版式")
     if ext in (".docx", ".dotx"):
-        result = word_profile(path)
+        result = word_profile(path, deep)
     elif ext == ".json":
         result = validate(json.loads(Path(path).read_text(encoding="utf-8")))
+        if deep and not result.get("word"):
+            raise ValueError("此配置没有深度 Word 样式，请使用原范文提取")
     elif ext == ".pdf":
         result = pdf_profile(path)
     else:
@@ -227,7 +241,7 @@ def extract(path):
         fmt = result.get(role, {})
         if not 4 <= fmt.get("pt", 12) <= 100:
             raise ValueError("模板字号超出支持范围")
-        if "font" in fmt and result["source"] == "PDF":
+        if "font" in fmt and result.get("source") == "PDF":
             for prefix, family in (
                 ("STKaiti", "Kaiti SC"),
                 ("STSong", "Songti SC"),
@@ -360,11 +374,16 @@ def validate(profile):
         "samples",
         "page",
         "version",
+        "word",
     }:
         raise ValueError("版式配置有未知字段")
     if profile.get("version", 1) != 1:
         raise ValueError("不支持的版式配置版本")
     profile["version"] = 1
+    if "word" in profile:
+        from word_template import validate_details
+
+        validate_details(profile["word"])
 
     def number(value, low, high):
         return type(value) in (int, float) and low <= value <= high

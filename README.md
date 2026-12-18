@@ -71,6 +71,16 @@ uv run scripts/inspect_pdf.py out/lesson.pdf --report out/check.json --out-dir o
 
 **检查的边界**　稿件检查能发现常见占位符、标题跳级、缺图、脚注和手写编号文献问题。PDF 检查会提示疑似缺字、越界和分页问题。两个检查命令都可加 `--strict`，有提示时返回退出码 2。仍需人工核实论据、图表、公式和页码。遇到问题可查[排版排错表](references/typst_cn_pitfalls.md)。
 
+## 同稿多版预览与验收
+
+```bash
+uv run scripts/build_doc.py examples/lesson.md --compare classic,modern,examples/seminar.json --preview out/styles.png
+```
+
+[![同一页的两种字体方案与研讨课模板](docs/previews/compare.png)](docs/previews/compare.png)
+
+[高级功能和完整命令](references/advanced.md)涵盖多版预览、智能分页、Word 深度模板、Mac 上的 Word 原生导出、成品内容核对和学术交叉引用。所有新功能按需开启。[查看带公式、表格与文献的原稿](examples/research.md)及[排版样张](docs/previews/research.png)。
+
 ## 测试
 
 [场景测试说明](docs/testing.md)列出了测试范围和复现命令。测试在临时目录运行示例。GitHub Actions 在 Linux 上额外验证 LibreOffice。完整命令参数见 `uv run scripts/build_doc.py --help`。

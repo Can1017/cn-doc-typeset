@@ -1,0 +1,141 @@
+"""Compare a delivered DOCX with a fresh build of the same manuscript."""
+
+import re
+from hashlib import sha256
+from zipfile import BadZipFile
+
+from docx import Document
+from docx.oxml.ns import qn
+from lxml import etree
+
+
+def snapshot(path):
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
+
+    doc = Document(path)
+    records = []
+    formulas = []
+    urls = []
+    images = []
+    # Include cells and bibliography entries, but not generated page references.
+    for para in doc.element.body.xpath(".//w:p"):
+        if para.xpath('.//w:instrText[contains(.,"PAGEREF")]'):
+            continue
+        text = "".join(n.text or "" for n in para.xpath(".//w:t | .//m:t"))
+        if text.strip():
+            records.append(text)
+        for math in para.xpath(".//m:oMath"):
+            formulas.append(etree.tostring(math, method="c14n", exclusive=True))
+        for link in para.xpath(".//w:hyperlink"):
+            rid = link.get(qn("r:id"))
+            urls.append(
+                doc.part.rels[rid].target_ref if rid else link.get(qn("w:anchor"))
+            )
+        for pic in para.xpath(".//a:blip/@r:embed"):
+            images.append(sha256(doc.part.related_parts[pic].blob).digest())
+    notes = []
+    for rel in doc.part.rels.values():
+        if rel.reltype in (RT.FOOTNOTES, RT.ENDNOTES):
+            root = etree.fromstring(
+                rel.target_part.blob, etree.XMLParser(resolve_entities=False)
+            )
+            notes.extend(t.text for t in root.iter(qn("w:t")))
+    return {
+        "正文与文献": records,
+        "数字": re.findall(r"\d+(?:\.\d+)?", "\n".join(records)),
+        "公式": formulas,
+        "链接": urls,
+        "脚注与尾注": notes,
+        "图片": images,
+        "表格": [len(t.rows) for t in doc.tables],
+    }
+
+
+def compare(expected, delivered):
+    from docx.opc.exceptions import PackageNotFoundError
+
+    try:
+        source, result = snapshot(expected), snapshot(delivered)
+    except (
+        BadZipFile,
+        PackageNotFoundError,
+        OSError,
+        KeyError,
+        ValueError,
+        etree.XMLSyntaxError,
+    ) as exc:
+        raise ValueError(f"无法核对 DOCX {exc}") from exc
+    issues = []
+    for label, values in source.items():
+        actual = result[label]
+        if values != actual:
+            first = next(
+                (i for i, (a, b) in enumerate(zip(values, actual), 1) if a != b),
+                min(len(values), len(actual)) + 1,
+            )
+            issues.append(
+                f"{label}第 {first} 项不同（预期 {len(values)}，实际 {len(actual)}）"
+            )
+    if issues:
+        raise ValueError("内容核对未通过，" + "，".join(issues))
+    print("内容核对通过  " + "  ".join(f"{k} {len(v)}" for k, v in source.items()))
+
+
+def compare_pdf(expected, delivered):
+    """Check same-engine builds, including link destinations and embedded images."""
+    import pymupdf
+    from pdf_audit import internal_page, visible_links
+
+    def pages(doc):
+        if not doc.is_pdf or doc.needs_pass:
+            raise ValueError("请使用可读取的 PDF")
+        names = doc.resolve_names()
+        for page in doc:
+            text = page.get_text()
+            links = [
+                (link["kind"], internal_page(link, names, len(doc)), link.get("uri"))
+                for link in visible_links(page)
+            ]
+            images = [img["digest"] for img in page.get_image_info(hashes=True)]
+            yield text, links, images
+
+    try:
+        received = pymupdf.open(delivered)
+    except pymupdf.FileDataError as exc:
+        raise ValueError("无法读取待核对的 PDF") from exc
+    with received as b, pymupdf.open(expected) as a:
+        if len(a) != len(b):
+            raise ValueError(f"页数不同，预期 {len(a)} 页，实际 {len(b)} 页")
+        for i, (source, actual) in enumerate(zip(pages(a), pages(b)), 1):
+            for key, x, y in zip(("文字与数字", "链接", "图片"), source, actual):
+                if x != y:
+                    raise ValueError(f"第 {i} 页{key}与重建结果不同")
+        if a.get_toc() != b.get_toc():
+            raise ValueError("书签大纲与重建结果不同")
+        print(f"PDF 内容核对通过，共 {len(a)} 页")
+
+
+def track_text(doc):
+    """Hold original paragraph identities across the layout pass, including cells."""
+    return [
+        (p, "".join(p.xpath(".//w:t/text()"))) for p in doc.element.body.xpath(".//w:p")
+    ]
+
+
+def check_tracked(doc, original, labels):
+    current = dict(track_text(doc))
+    for i, (node, before) in enumerate(original, 1):
+        after = current.get(node)
+        if before == after:
+            continue
+        expected = re.sub(
+            r"^\s*ADMONITIONTAG(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\s*",
+            lambda m: labels[m[1]][0] + "：",
+            before,
+        )
+        if before.strip() == "CNDOCPAGEBREAKTOKEN":
+            expected = ""
+        elif expected == before:
+            expected = re.sub(r"^\s*摘[\s　]*要[：:]\s*", "", before)
+        if after != expected:
+            raise ValueError(f"原稿转换后的第 {i} 段在 Word 排版时发生变化")
