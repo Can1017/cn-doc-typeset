@@ -1,6 +1,21 @@
 """Inspect every PDF page before selecting previews. Findings are review hints."""
 
+from collections import Counter
 import re
+
+
+def ink_ratio(page, dpi=36):
+    """Return fraction of non-white rendered pixels on a low-res grayscale rasterization."""
+    import pymupdf as fitz
+
+    pix = page.get_pixmap(dpi=dpi, colorspace=fitz.csGRAY, alpha=False)
+    samples = pix.samples
+    total = len(samples)
+    if not total:
+        return 0.0
+    hist = Counter(samples)
+    near_white = sum(hist[v] for v in range(245, 256))
+    return 1.0 - near_white / total
 
 
 def visible_links(page):
@@ -110,6 +125,9 @@ def audit(path, zh_lines=False):
             body = [s for s in spans if 0.08 * h < s["origin"][1] < 0.92 * h]
             if not body and not images and not page.get_drawings():
                 warnings.add("疑似空页")
+            rendered_ink = ink_ratio(page)
+            if (len(text.strip()) >= 10 or images) and rendered_ink < 0.001:
+                warnings.add("页面渲染近乎全白（文字或图片疑似被遮挡）")
             if (
                 body
                 and n > 1
@@ -146,6 +164,7 @@ def audit(path, zh_lines=False):
                     "page": i + 1,
                     "links": len(links),
                     "internal_targets": targets,
+                    "ink_ratio": round(rendered_ink, 5),
                     "reasons": sorted(reasons),
                     "warnings": sorted(warnings),
                 }

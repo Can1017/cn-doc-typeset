@@ -19,11 +19,36 @@ from build_doc import find_pandoc
 from lxml import etree
 
 NUM = re.compile(
-    r"[-+−]?\d+(?:,\d{3})*(?:\.\d+)?(?:[ \t]*(?:%|‰|个百分点|万元|亿元|元|人次|人|小时|分钟|秒|年|月|日|毫秒|ms\b|kg\b|GHz\b|[KMG]B\b))?"
+    r"(?<![0-9.,\-+−])[-+−]?\d+(?:,\d{3})*(?:\.\d+)?(?:[ \t]*(?:%|‰|个百分点|万元|亿元|元|人次|人|小时|分钟|秒|年|月|日|毫秒|ms\b|kg\b|GHz\b|[KMG]B\b))?(?![0-9.%‰])"
 )
 QUAL = re.compile(
     r"不一定|不得|不能|不超过|不少于|至多|至少|可能|预计|必须|仅限|尚未|未能|无法|不应|禁止|建议|尚无"
 )
+
+
+def _norm_num(token):
+    return token.replace("−", "-").replace(",", "")
+
+
+def quote_matches_source(quote_compact, source_compact):
+    """Match quote in source while enforcing numeric boundaries (e.g. '12人' must not match '112人')."""
+    if not quote_compact:
+        return False, False
+    plain_hit = False
+    start = 0
+    starts_num = quote_compact[0] in "0123456789-+−"
+    ends_num = quote_compact[-1].isdigit()
+    while True:
+        idx = source_compact.find(quote_compact, start)
+        if idx < 0:
+            return False, plain_hit
+        plain_hit = True
+        end = idx + len(quote_compact)
+        left_ok = not (starts_num and idx > 0 and source_compact[idx - 1] in "0123456789.,-+−")
+        right_ok = not (ends_num and end < len(source_compact) and source_compact[end] in "0123456789.%‰")
+        if left_ok and right_ok:
+            return True, True
+        start = idx + 1
 
 
 def normalize(text):
@@ -194,17 +219,24 @@ def verify_evidence(rows, folder, prose, flag):
             continue
         if not source:
             flag("source-empty", label + " 无可提取文字，请人工查看原页")
-        elif compact(row["quote"]) not in source:
-            flag("quote-missing", label + " 未找到所列摘录，请核对版本、页码和措辞")
         else:
-            matches += 1
-            claim = Counter(NUM.findall(compact(row["claim"])))
-            quote = Counter(NUM.findall(compact(row["quote"])))
-            if claim - quote:
-                flag(
-                    "number-review",
-                    label + " 原句有摘录未覆盖的数值或单位，请核对推算依据",
-                )
+            q_compact = compact(row["quote"])
+            matched, plain_hit = quote_matches_source(q_compact, source)
+            if not matched:
+                if plain_hit:
+                    flag("quote-number-boundary", label + " 摘录中的数值边界与原件不一致（如 12 与 112 或 2% 与 12%），请核对原件完整数值")
+                else:
+                    flag("quote-missing", label + " 未找到所列摘录，请核对版本、页码和措辞")
+            else:
+                matches += 1
+                claim_nums = Counter(_norm_num(x) for x in NUM.findall(compact(row["claim"])))
+                quote_nums = Counter(_norm_num(x) for x in NUM.findall(q_compact))
+                source_nums = Counter(_norm_num(x) for x in NUM.findall(source))
+                if (claim_nums - quote_nums) or (claim_nums - source_nums):
+                    flag(
+                        "number-review",
+                        label + " 原句有摘录或原件未完整覆盖的数值/单位，请核对推算依据",
+                    )
     return matches
 
 

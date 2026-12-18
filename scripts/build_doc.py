@@ -1582,7 +1582,11 @@ def build_docx(
     cfg_style("Ref Item", 10.5, fixed_line=17.5, before=0, after=3, ch=CH_BODY, color=BLACK)
     cfg_style("Center Heading Custom", 16, fixed_line=24, before=6, after=12, ch=CH_HEAD, bold=True, color=ACCENT)
     if "Source Code" in d.styles:
-        cfg_style("Source Code", 8.6, fixed_line=13.0, before=0, after=0, ch=CH_HEAD, en="Menlo", color=BLACK)
+        en_code = meta.get("code_font", "").strip()
+        if not en_code:
+            m_cf = re.search(r'"([^"]+)"', fp.get("code", ""))
+            en_code = m_cf.group(1) if m_cf else "Menlo"
+        cfg_style("Source Code", 8.6, fixed_line=13.0, before=0, after=0, ch=CH_HEAD, en=en_code, color=BLACK)
 
     headings_for_toc: List[Tuple[int, str, str]] = []
     first_h1 = None
@@ -1787,10 +1791,32 @@ def build_docx(
             pf.space_before = Pt(9)
             pf.space_after = Pt(9)
             ppr_a = p._p.get_or_add_pPr()
-            ppr_a.append(new_el("shd", val="clear", color="auto", fill=fill_hex))
             if eff_callout_style == "leftbar":
+                ppr_a.append(new_el("shd", val="clear", color="auto", fill=fill_hex))
                 set_para_border(p, left={"sz": 20, "space": 10, "color": hex_col})
+            elif eff_callout_style == "frame":
+                pf.left_indent = Pt(12)
+                pf.right_indent = Pt(12)
+                ppr_a.append(new_el("shd", val="clear", color="auto", fill="FFFFFF"))
+                b_spec = {"sz": 6, "space": 8, "color": hex_col}
+                set_para_border(p, top=b_spec, bottom=b_spec, left=b_spec, right=b_spec)
+            elif eff_callout_style == "rule":
+                pf.left_indent = Pt(4)
+                pf.right_indent = Pt(4)
+                set_para_border(
+                    p,
+                    top={"sz": 8, "space": 6, "color": hex_col},
+                    bottom={"sz": 6, "space": 6, "color": hex_col},
+                )
+            elif eff_callout_style == "hanging":
+                pf.left_indent = Pt(34)
+                pf.first_line_indent = Pt(-24)
+                pf.right_indent = Pt(8)
+                ppr_a.append(new_el("shd", val="clear", color="auto", fill=fill_hex))
+                set_para_border(p)
             else:
+                # surface (default): borderless soft tinted paper
+                ppr_a.append(new_el("shd", val="clear", color="auto", fill=fill_hex))
                 set_para_border(p)
             r_lbl = p.add_run(callout_prefix(kind))
             set_font(r_lbl, 11.0, ch=CH_HEAD, bold=True, color=hex_col)

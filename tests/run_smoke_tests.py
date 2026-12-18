@@ -183,6 +183,77 @@ def main():
             verify_pdf(out_f.with_suffix(".pdf"), min_pages=1, expect_links=False)
         print("  [OK] All 5 callout styles, font packs, quote_font override & Typst 0.14 `\\cap` verified")
 
+        # Test 7: Verifier strictness regressions (numeric boundaries, DOCX newline loss,
+        # white-occluded PDF visual ink check, and 5 distinct Word callout styles)
+        print("[Test 7] Verifier strictness & Word callout differentiation regressions...")
+        from hashlib import sha256
+        from zipfile import ZipFile
+        from docx import Document
+        import json as _json
+        import pymupdf
+
+        lesson_md = ROOT / "examples" / "lesson.md"
+        xml_hashes = set()
+        for cs in ("surface", "frame", "rule", "hanging", "leftbar"):
+            out_w = tmp_dir / f"word_{cs}"
+            run([sys.executable, str(BUILD), str(lesson_md), "--callout-style", cs, "-o", str(out_w)])
+            with ZipFile(out_w.with_suffix(".docx")) as zf:
+                xml_hashes.add(sha256(zf.read("word/document.xml")).hexdigest())
+        assert len(xml_hashes) == 5, f"Expected 5 distinct Word callout XMLs, got {len(xml_hashes)}"
+
+        # 7a. Numeric boundary checks (12 vs 112, 2% vs 12%, -5 vs 5, 1.2 vs 1.25)
+        review_script = ROOT / "scripts" / "review_writing.py"
+        for idx, (src_txt, claim_txt, quote_txt) in enumerate([
+            ("现场记录到 112 人。", "现场记录到 12 人。", "12 人"),
+            ("增长率为 12%。", "增长率为 2%。", "2%"),
+            ("温差为 -5 度。", "温差为 5 度。", "5"),
+            ("指标为 1.25。", "指标为 1.2。", "1.2"),
+        ], 1):
+            d_md = tmp_dir / f"num_{idx}.md"
+            s_txt = tmp_dir / f"src_{idx}.txt"
+            b_json = tmp_dir / f"brief_{idx}.json"
+            d_md.write_text(claim_txt, encoding="utf-8")
+            s_txt.write_text(src_txt, encoding="utf-8")
+            b_json.write_text(_json.dumps({
+                "evidence": [{"claim": claim_txt.rstrip("。"), "source": s_txt.name, "quote": quote_txt}]
+            }), encoding="utf-8")
+            p_rev = subprocess.run(
+                [sys.executable, str(review_script), str(d_md), "--brief", str(b_json), "--strict"],
+                cwd=str(ROOT), capture_output=True, text=True,
+            )
+            assert p_rev.returncode != 0, f"Numeric mismatch case {idx} should fail strict review"
+
+        # 7b. Word code newline deletion must fail --verify-docx
+        lost_docx = tmp_dir / "lost_br.docx"
+        doc_w = Document(tmp_dir / "word_surface.docx")
+        code_paras = [p for p in doc_w.paragraphs if "def lower_bound" in p.text]
+        assert code_paras and code_paras[0]._p.xpath(".//w:br")
+        for br in code_paras[0]._p.xpath(".//w:br"):
+            br.getparent().remove(br)
+        doc_w.save(lost_docx)
+        p_lost = subprocess.run(
+            [sys.executable, str(BUILD), str(lesson_md), "--callout-style", "surface", "--verify-docx", str(lost_docx)],
+            cwd=str(ROOT), capture_output=True, text=True,
+        )
+        assert p_lost.returncode != 0, "Deleted Word code line breaks must fail --verify-docx"
+
+        # 7c. White-occluded PDF must fail both --verify-pdf and inspect_pdf.py --strict
+        covered_pdf = tmp_dir / "covered.pdf"
+        with pymupdf.open(tmp_dir / "word_surface.pdf") as pdf_doc:
+            pdf_doc[0].draw_rect(pdf_doc[0].rect, color=None, fill=(1, 1, 1), overlay=True)
+            pdf_doc.save(covered_pdf)
+        p_cov_v = subprocess.run(
+            [sys.executable, str(BUILD), str(lesson_md), "--callout-style", "surface", "--verify-pdf", str(covered_pdf)],
+            cwd=str(ROOT), capture_output=True, text=True,
+        )
+        assert p_cov_v.returncode != 0, "White-occluded PDF must fail --verify-pdf"
+        p_cov_a = subprocess.run(
+            [sys.executable, str(INSPECT), str(covered_pdf), "--strict", "--backend", "python", "--out-dir", str(tmp_dir / "cov_png")],
+            cwd=str(ROOT), capture_output=True, text=True,
+        )
+        assert p_cov_a.returncode != 0, "White-occluded PDF must fail inspect_pdf.py --strict"
+        print("  [OK] Verifier numeric boundaries, DOCX newline preservation, PDF visual ink & 5 Word callouts verified")
+
     print("\nALL SMOKE TESTS PASSED!")
 
 

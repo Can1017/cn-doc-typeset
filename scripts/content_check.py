@@ -9,6 +9,20 @@ from docx.oxml.ns import qn
 from lxml import etree
 
 
+def _para_text(para):
+    """Extract paragraph text preserving explicit line breaks (<w:br/>, <w:cr/>) and tabs (<w:tab/>)."""
+    parts = []
+    for n in para.xpath(".//w:t | .//m:t | .//w:br | .//w:cr | .//w:tab"):
+        local = n.tag.rsplit("}", 1)[-1]
+        if local in ("br", "cr"):
+            parts.append("\n")
+        elif local == "tab":
+            parts.append("\t")
+        else:
+            parts.append(n.text or "")
+    return "".join(parts)
+
+
 def snapshot(path):
     from docx.opc.constants import RELATIONSHIP_TYPE as RT
 
@@ -21,7 +35,7 @@ def snapshot(path):
     for para in doc.element.body.xpath(".//w:p"):
         if para.xpath('.//w:instrText[contains(.,"PAGEREF")]'):
             continue
-        text = "".join(n.text or "" for n in para.xpath(".//w:t | .//m:t"))
+        text = _para_text(para)
         if text.strip():
             records.append(text)
         for math in para.xpath(".//m:oMath"):
@@ -82,9 +96,9 @@ def compare(expected, delivered):
 
 
 def compare_pdf(expected, delivered):
-    """Check same-engine builds, including link destinations and embedded images."""
+    """Check same-engine builds, including link destinations, embedded images, and rendered visual ink."""
     import pymupdf
-    from pdf_audit import internal_page, visible_links
+    from pdf_audit import ink_ratio, internal_page, visible_links
 
     def pages(doc):
         if not doc.is_pdf or doc.needs_pass:
@@ -97,7 +111,8 @@ def compare_pdf(expected, delivered):
                 for link in visible_links(page)
             ]
             images = [img["digest"] for img in page.get_image_info(hashes=True)]
-            yield text, links, images
+            ink = ink_ratio(page)
+            yield text, links, images, ink
 
     try:
         received = pymupdf.open(delivered)
@@ -107,12 +122,17 @@ def compare_pdf(expected, delivered):
         if len(a) != len(b):
             raise ValueError(f"页数不同，预期 {len(a)} 页，实际 {len(b)} 页")
         for i, (source, actual) in enumerate(zip(pages(a), pages(b)), 1):
-            for key, x, y in zip(("文字与数字", "链接", "图片"), source, actual):
+            for key, x, y in zip(("文字与数字", "链接", "图片"), source[:3], actual[:3]):
                 if x != y:
                     raise ValueError(f"第 {i} 页{key}与重建结果不同")
+            ink_a, ink_b = source[3], actual[3]
+            if (source[0].strip() and ink_a >= 0.002 and ink_b < 0.001) or abs(ink_a - ink_b) > 0.02:
+                raise ValueError(
+                    f"第 {i} 页视觉渲染墨迹差异显著（预期 {ink_a:.4f}，实际 {ink_b:.4f}，疑似遮挡或空白）"
+                )
         if a.get_toc() != b.get_toc():
             raise ValueError("书签大纲与重建结果不同")
-        print(f"PDF 内容核对通过，共 {len(a)} 页")
+        print(f"PDF 内容与视觉核对通过，共 {len(a)} 页")
 
 
 def track_text(doc):
