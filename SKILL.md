@@ -31,8 +31,8 @@ description: >-
 | `exam` | 闭卷试卷、随堂测验 | `classic` | `2em` | 关 / `black` |
 | `memo` | 单页备忘录、速记小抄 | `modern` | `2em` | 关 / `slate` |
 
-- **字体方案（`--font-pack` / `font_pack`）**：`classic` | `editorial` | `modern` | `book` | `wenkai`；YAML 支持单项覆盖 `body_font`、`heading_font`、`quote_font`、`code_font`、`math_font`。
-- **提示块（`--callout-style` / `callout_style`）**：默认 `surface`（无框暖纸底纹 + `◆` 微符号），可选 `hanging` | `rule` | `frame` | `leftbar`；正文使用 `> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`。
+- **字体方案（`--font-pack` / `font_pack`）**：`classic` | `editorial` | `modern` | `book` | `wenkai`；YAML 支持单项覆盖：`body_font`、`heading_font`、`code_font` 同时作用于 Typst PDF 与 Word DOCX，`quote_font`、`math_font` 仅作用于 Typst PDF。
+- **提示块（`--callout-style` / `callout_style`）**：默认 `surface`（无框暖纸底纹 + `◆` 微符号），可选 `hanging` | `rule` | `frame` | `leftbar`（Typst 与 Word 均差异化实现）；正文使用 `> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`。
 - **常用标记**：公式 `$...$` / `$$...$$`；强制分页独立一行 `<!-- pagebreak -->`；文献键 `[@key]`；YAML 开关写 `true/false`，CLI 开关写 `on/off`。
 
 ```yaml

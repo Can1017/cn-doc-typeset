@@ -254,6 +254,44 @@ def main():
         assert p_cov_a.returncode != 0, "White-occluded PDF must fail inspect_pdf.py --strict"
         print("  [OK] Verifier numeric boundaries, DOCX newline preservation, PDF visual ink & 5 Word callouts verified")
 
+        # Test 8: Local per-section balancing (--balance on explicit pagebreak sections) & bold orphan subheading audit
+        print("[Test 8] Local per-section balancing & bold orphan subheading detection...")
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from pdf_audit import audit as audit_pdf
+
+        # 8a. Two-section doc with explicit pagebreak where section 1 spills slightly onto a sparse page 2
+        para = "本段用于验证分节局部智能分页能力：在保持其余章节间距完全不变的前提下，仅对出现少量行溢出的分节做适度紧凑微调。"
+        sec1_body = "\n\n".join([f"{i}. {para}" for i in range(1, 14)])
+        sec2_body = "\n\n".join([f"{i}. {para}" for i in range(1, 6)])
+        sec_md = tmp_dir / "local_balance.md"
+        sec_md.write_text(
+            "---\ntitle: 分节局部试排测试\npreset: notes\ntoc: false\ncover: false\n---\n\n"
+            f"# 第一部分　溢出短尾分节\n\n{sec1_body}\n\n<!-- pagebreak -->\n\n"
+            f"# 第二部分　正常分节\n\n{sec2_body}\n",
+            encoding="utf-8",
+        )
+        out_unbal = tmp_dir / "unbal"
+        out_bal = tmp_dir / "bal"
+        run([sys.executable, str(BUILD), str(sec_md), "--format", "pdf", "-o", str(out_unbal)])
+        run([sys.executable, str(BUILD), str(sec_md), "--format", "pdf", "--balance", "-o", str(out_bal)])
+        with pymupdf.open(out_unbal.with_suffix(".pdf")) as d0, pymupdf.open(out_bal.with_suffix(".pdf")) as d1:
+            assert len(d1) <= len(d0), f"Balanced PDF pages ({len(d1)}) should not exceed baseline ({len(d0)})"
+
+        # 8b. Bold short orphan subheading near bottom of page 1 must trigger warning
+        orphan_pdf = tmp_dir / "bold_orphan.pdf"
+        with pymupdf.open() as od:
+            p1 = od.new_page(width=595, height=842)
+            p1.insert_text((72, 120), "Normal paragraph line before subheading.", fontsize=11)
+            p1.insert_text((72, 710), "2. Backtracking Pseudocode:", fontname="hebo", fontsize=11)
+            p2 = od.new_page(width=595, height=842)
+            p2.insert_text((72, 120), "Algorithm Solve(i):", fontname="cour", fontsize=10)
+            od.save(orphan_pdf)
+        rep_o = audit_pdf(orphan_pdf)
+        assert any("孤立小标题" in w for w in rep_o["pages"][0]["warnings"]), (
+            f"Expected bold orphan subheading warning, got {rep_o['pages'][0]['warnings']}"
+        )
+        print("  [OK] Local section balancing & bold orphan subheading audit verified")
+
     print("\nALL SMOKE TESTS PASSED!")
 
 

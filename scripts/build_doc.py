@@ -699,6 +699,45 @@ def cap_typst_image_heights(typ_src: str, max_h_mm: int = 175) -> str:
 # PDF Builder (Pandoc -> Typst -> PDF)
 # ---------------------------------------------------------------------------
 
+def _apply_section_tight_typst(main_typ: str, section_tight: Optional[Dict[int, str]], first_indent: str) -> str:
+    """Wrap specific #pagebreak()-delimited Typst sections in local tighter spacing scopes."""
+    if not section_tight:
+        return main_typ
+    parts = re.split(r"(?m)(^\s*#pagebreak\(\)\s*$)", main_typ)
+    for sec_idx, level in section_tight.items():
+        pos = sec_idx * 2
+        if pos < 0 or pos >= len(parts):
+            continue
+        seg = parts[pos]
+        if not seg.strip():
+            continue
+        if level == "compact":
+            hdr = (
+                f"#[\n"
+                f"#set par(leading: 0.96em, spacing: {'1.08em' if first_indent != '0pt' else '1.22em'})\n"
+                f"#set list(spacing: 0.34em)\n"
+                f"#set enum(spacing: 0.34em)\n"
+                f"#set table(inset: (x: 5pt, y: 3.5pt))\n"
+            )
+        else:
+            hdr = (
+                f"#[\n"
+                f"#set par(leading: 1.08em, spacing: {'1.20em' if first_indent != '0pt' else '1.36em'})\n"
+                f"#set list(spacing: 0.46em)\n"
+                f"#set enum(spacing: 0.46em)\n"
+                f"#set table(inset: (x: 6pt, y: 4.5pt))\n"
+            )
+        parts[pos] = f"\n{hdr}\n{seg}\n]\n"
+    return "".join(parts)
+
+
+def _split_md_pagebreak_sections(md_raw: str) -> List[str]:
+    """Return plain-ish text chunks split by explicit pagebreak directives for local section matching."""
+    _, body = parse_frontmatter(md_raw)
+    chunks = re.split(r"(?im)^\s*(?:<!--\s*pagebreak\s*-->|\\newpage|\\pagebreak)\s*$", body)
+    return [re.sub(r"[#*_`>$\\|]", " ", c) for c in chunks]
+
+
 def build_pdf(
     input_md: Path,
     output_pdf: Path,
@@ -720,6 +759,7 @@ def build_pdf(
     citation_args=(),
     crossrefs=False,
     compact=False,
+    section_tight: Optional[Dict[int, str]] = None,
 ) -> None:
     import typst
 
@@ -902,6 +942,8 @@ def build_pdf(
         f'\n#pagebreak()\n#set heading(numbering: none)\n#set par(first-line-indent: (amount: {first_indent}, all: true), hanging-indent: 0pt, leading: 1.30em, spacing: {par_spacing})\n#set text(size: 12pt)\n= 附录',
         main_typ,
     )
+    if section_tight:
+        main_typ = _apply_section_tight_typst(main_typ, section_tight, first_indent)
 
     if crossrefs:
         main_typ = re.sub(
@@ -2160,11 +2202,23 @@ def main():
         layout=layout,
     )
     def typeset_pdf(dest):
-        build_pdf(in_md,dest,**options)
+        build_pdf(in_md, dest, **options)
         if args.balance:
             from layout_review import balance
-            balance(dest, lambda path: build_pdf(in_md, path, compact=True, **options),
-                    gentle_trial=lambda path: build_pdf(in_md, path, compact="gentle", **options))
+            sec_texts = _split_md_pagebreak_sections(raw)
+            balance(
+                dest,
+                lambda path: build_pdf(in_md, path, compact=True, **options),
+                gentle_trial=lambda path: build_pdf(in_md, path, compact="gentle", **options),
+                section_texts=sec_texts if len(sec_texts) >= 2 else None,
+                section_trial=(
+                    (lambda path, base_compact, tight_map: build_pdf(
+                        in_md, path, compact=base_compact, section_tight=tight_map, **options
+                    ))
+                    if len(sec_texts) >= 2
+                    else None
+                ),
+            )
 
     if args.verify_pdf:
         from content_check import compare_pdf

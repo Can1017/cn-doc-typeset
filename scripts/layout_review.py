@@ -13,7 +13,7 @@ def metrics(path):
     report = audit(path)
     warnings = [item for row in report["pages"] for item in row["warnings"]]
     short = "正文较短，检查分页"
-    soft = {"页末可能有孤立标题", short, "检查伪代码是否跨页"}
+    soft = {"页末可能有孤立标题", "页末可能有孤立小标题（加粗短行）", short, "检查伪代码是否跨页"}
     score = (
         sum(w not in soft for w in warnings),
         sum(w in soft and w != short for w in warnings),
@@ -114,7 +114,61 @@ def body(path):
         return "".join(parts), images, links, [entry[:2] for entry in outline], repeats
 
 
-def balance(pdf, compile_trial, gentle_trial=None):
+def _short_body_sections(pdf, report, section_texts):
+    """Map non-TOC short body pages back to explicit #pagebreak()-delimited section indices."""
+    if not section_texts or len(section_texts) < 2:
+        return []
+    short_pages = [
+        row["page"]
+        for row in report["pages"]
+        if "正文较短，检查分页" in row["warnings"] and row["page"] > 1
+    ]
+    if not short_pages:
+        return []
+    norm_secs = [re.sub(r"\s+", "", normalize("NFKC", s)) for s in section_texts]
+    found = []
+    with pymupdf.open(pdf) as doc:
+        for pno in short_pages:
+            page = doc[pno - 1]
+            h = page.rect.height
+            lines = []
+            for blk in page.get_text("dict")["blocks"]:
+                for ln in blk.get("lines", []):
+                    _, y0, _, y1 = ln["bbox"]
+                    if y1 <= h * 0.08 or y0 >= h * 0.92:
+                        continue
+                    txt = "".join(sp["text"] for sp in ln["spans"]).strip()
+                    if txt:
+                        lines.append(txt)
+            # Skip TOC pages whose lines mostly end with dotted page leaders
+            toc_lines = sum(
+                1 for ln in lines if re.search(r"\.{4,}\u2060?\d+$", re.sub(r"\s+", "", ln))
+            )
+            if toc_lines >= 2:
+                continue
+            page_compact = re.sub(r"\s+", "", normalize("NFKC", "".join(lines)))
+            if len(page_compact) < 8:
+                continue
+            # Score each section by matching 10-char chunks from this short page
+            step = max(6, len(page_compact) // 12)
+            probes = [
+                page_compact[k : k + 10]
+                for k in range(0, max(1, len(page_compact) - 9), step)
+                if len(page_compact[k : k + 10]) >= 6
+            ]
+            if not probes:
+                probes = [page_compact]
+            best_idx, best_hits = -1, 0
+            for idx, sec_norm in enumerate(norm_secs):
+                hits = sum(1 for pr in probes if pr in sec_norm)
+                if hits > best_hits:
+                    best_hits, best_idx = hits, idx
+            if best_idx >= 0 and best_hits > 0 and best_idx not in found:
+                found.append(best_idx)
+    return found
+
+
+def balance(pdf, compile_trial, gentle_trial=None, section_texts=None, section_trial=None):
     score, report = metrics(pdf)
     if not any(score[:3]):
         return False
@@ -123,7 +177,8 @@ def balance(pdf, compile_trial, gentle_trial=None):
         return Counter(w for row in data["pages"] for w in row["warnings"])
 
     candidate = Path(pdf).with_name("trial.pdf")
-    for name, render in (("轻度", gentle_trial), ("紧凑", compile_trial)):
+    adopted_global = None
+    for tag, name, render in (("gentle", "轻度", gentle_trial), (True, "紧凑", compile_trial)):
         if render is None:
             continue
         render(candidate)
@@ -142,8 +197,42 @@ def balance(pdf, compile_trial, gentle_trial=None):
         else:
             candidate.replace(pdf)
             print(f"分页优化通过（{name}）  {report['total']} → {trial['total']} 页")
-            return True
+            score, report = new_score, trial
+            adopted_global = tag
+            break
         print(f"{name}试排未采用，{reason}")
+
+    # Phase 2: Local per-section balancing for any remaining short tail page inside explicit pagebreak sections
+    adopted_local = False
+    if section_trial is not None and section_texts and len(section_texts) >= 2:
+        short_secs = _short_body_sections(pdf, report, section_texts)
+        tight_map = {}
+        for sec_idx in short_secs:
+            for lvl, label in (("gentle", "轻度"), ("compact", "紧凑")):
+                trial_map = dict(tight_map)
+                trial_map[sec_idx] = lvl
+                section_trial(candidate, adopted_global or False, trial_map)
+                new_score, trial = metrics(candidate)
+                if (
+                    new_score < score
+                    and trial["total"] <= report["total"]
+                    and risks(trial) <= risks(report)
+                    and trial["internal_links"] >= report["internal_links"]
+                    and trial["links"] >= report["links"]
+                    and body(pdf) == body(candidate)
+                ):
+                    before_pages = report["total"]
+                    candidate.replace(pdf)
+                    print(
+                        f"分节分页优化通过（第 {sec_idx + 1} 节·{label}）  {before_pages} → {trial['total']} 页"
+                    )
+                    tight_map = trial_map
+                    score, report = new_score, trial
+                    adopted_local = True
+                    break
+
+    if adopted_global is not None or adopted_local:
+        return True
     print("分页试排未能确认改善，保留原版")
     return False
 

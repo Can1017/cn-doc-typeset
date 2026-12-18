@@ -15,7 +15,7 @@ uv run scripts/build_doc.py examples/lesson.md \
 
 [![同一讲义的三版预览](../docs/previews/compare.png)](../docs/previews/compare.png)
 
-- 可混用 2 至 5 个字体方案（`classic`、`editorial`、`modern`、`book`、`wenkai`）、范文路径或 `@模板名`，以英文逗号分隔。模板序号对应命令中的位置。选中后使用 `--font-pack editorial` 或 `--template examples/seminar.json` 构建；提示块样式可另用 `--callout-style surface|hanging|rule|frame|leftbar`（默认 `surface` 无框暖纸底纹）或 YAML `callout_style:` 调整，单项字体亦支持在 YAML 中以 `body_font`、`heading_font`、`quote_font`、`code_font`、`math_font` 覆盖。
+- 可混用 2 至 5 个字体方案（`classic`、`editorial`、`modern`、`book`、`wenkai`）、范文路径或 `@模板名`，以英文逗号分隔。模板序号对应命令中的位置。选中后使用 `--font-pack editorial` 或 `--template examples/seminar.json` 构建；提示块样式可另用 `--callout-style surface|hanging|rule|frame|leftbar`（默认 `surface` 无框暖纸底纹，Typst 与 Word 均差异化实现）或 YAML `callout_style:` 调整。YAML 单项字体覆盖中，`body_font`、`heading_font`、`code_font` 同时作用于 Typst 与 Word，`quote_font` 与 `math_font` 仅作用于 Typst。
 - 默认比较首页。有封面时可加 `--preview-page 3` 比较物理第 3 页，所有版本都必须有该页。对照图要求新文件名，不输出正式文档。
 - 对照图用 Typst 排版。Word 独有样式需另看 Word 预览。原稿自定义字体、系统字体替代都可能让差异变小。
 
@@ -48,7 +48,7 @@ uv run scripts/build_doc.py examples/lesson.md --balance -o out/balanced
 uv run scripts/build_doc.py examples/practice_exam.md --balance --pdf-engine libreoffice -o out/paired
 ```
 
-对内置版式生成 PDF 时，先检查短页、疑似孤立标题、代码跨页和其他页面风险。有提示时 Typst 依次尝试轻度与紧凑版，首个通过便停止。Word 路径只试排一次。Typst 调整行距和标题间距，Word 路径适度收紧段前段后，保留字号、页边距和显式分页。沿用标题跟随、短表聚合及长表跨页规则。
+对内置版式生成 PDF 时，先检查短页、疑似孤立标题（含页末加粗短小标题）、代码跨页、低分辨率视觉墨迹遮挡和其他页面风险。有提示时 Typst 先依次尝试全局轻度与紧凑版；若文档包含 `<!-- pagebreak -->` 显式分节且仍有非目录短尾页，会进一步仅针对对应短尾分节做局部间距收紧，不牵连其余章节。Word 路径只试排一次。Typst 调整行距、列表/表格内距和标题间距，Word 路径适度收紧段前段后，保留字号、页边距和显式分页。沿用标题跟随、短表聚合及长表跨页规则。
 
 仅当检查评分改善、各类风险次数和总页数没有增加、链接数量没有减少、抽取正文与图片数一致时采用候选版。检查会忽略页眉页脚区域和空白差异。比较图像摘要和大纲。只有完整目录的条目、跳转页和正文页码逐项匹配，才忽略点线后的页码变化。相邻页同列位置的重复表头单独核对内容和次数。摘要、参考文献单独成页可能是合理安排，短页提示需结合原稿判断。试排不与指定模板或多版预览混用。
 

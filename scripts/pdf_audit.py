@@ -148,6 +148,25 @@ def audit(path, zh_lines=False):
                 and i < n - 1
             ):
                 warnings.add("页末可能有孤立标题")
+            elif body and i < n - 1:
+                last_y = body[-1]["origin"][1]
+                last_line = [s for s in body if abs(s["origin"][1] - last_y) <= 2.5]
+                last_txt = "".join(s["text"] for s in last_line).strip()
+                non_punct = [
+                    s for s in last_line if re.search(r"[\w\u4e00-\u9fff]", s["text"])
+                ]
+                is_all_bold = bool(non_punct) and all(
+                    (s.get("flags", 0) & 16)
+                    or re.search(r"bold|semibold|heavy|heiti|simhei|medium", s["font"], re.I)
+                    for s in non_punct
+                )
+                if (
+                    last_y > 0.78 * h
+                    and 2 <= len(last_txt) <= 28
+                    and is_all_bold
+                    and not last_txt.endswith(("。", ".", "；", ";"))
+                ):
+                    warnings.add("页末可能有孤立小标题（加粗短行）")
             if (
                 i
                 and body
