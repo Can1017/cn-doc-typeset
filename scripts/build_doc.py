@@ -496,12 +496,14 @@ def style_typst_admonitions(
             )
         if callout_style == "frame":
             return (
-                f'#block(breakable: {brk}, above: 14pt, below: 14pt, width: 100%, '
-                f'radius: 2pt, inset: (x: 13pt, y: 10pt), '
+                f'#block(breakable: {brk}, above: 17pt, below: 14pt, width: 100%, '
+                f'radius: 2pt, inset: (x: 13pt, top: 13pt, bottom: 10pt), '
                 f'stroke: 0.75pt + {color})['
+                f'#place(top + left, dx: -2pt, dy: -19.5pt)['
+                f'#box(fill: white, inset: (x: 5pt, y: 1pt))['
+                f'#text(font: {heading_fonts}, weight: "bold", size: 9.8pt, fill: {color})[{label}]]]\n'
                 f'#set par(first-line-indent: 0pt, leading: 1.24em, spacing: 0.95em, justify: true)\n'
-                f'#text(font: {heading_fonts}, weight: "bold", size: 10.5pt, fill: {color})[{label}]'
-                f'#h(0.6em)#text(font: {quote_fonts}, size: 11pt, fill: rgb("#1F2937"))[{body}]]'
+                f'#text(font: {quote_fonts}, size: 11pt, fill: rgb("#1F2937"))[{body}]]'
             )
         if callout_style == "leftbar":
             return (

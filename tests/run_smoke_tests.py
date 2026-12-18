@@ -1,4 +1,15 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = [
+#   "python-docx>=1.1",
+#   "typst>=0.11",
+#   "pypdf>=4.0",
+#   "pymupdf>=1.24",
+#   "pypdfium2>=4.0",
+#   "pillow>=10.0",
+# ]
+# ///
 """Regression smoke tests for cn-doc-typeset (runs locally and in GitHub Actions CI)."""
 
 from __future__ import annotations
@@ -139,6 +150,38 @@ def main():
         verify_pdf(out5.with_suffix(".pdf"), min_pages=2, expect_links=True)
         verify_docx(out5.with_suffix(".docx"), expect_toc=True)
         print("  [OK] Preset `notes` (default 2em indent + spacious TOC + tinted callouts) verified")
+
+        # Test 6: All 5 callout styles + font packs + custom quote_font + Typst 0.14 sect->inter math
+        style_md = tmp_dir / "styles_math.md"
+        style_md.write_text(
+            "---\n"
+            "title: 字体方案、提示块与集合运算测试\n"
+            "preset: notes\n"
+            "font_pack: book\n"
+            "quote_font: LXGW WenKai\n"
+            "toc: false\n"
+            "---\n\n"
+            "# 集合交集与提示块\n\n"
+            "设有 $S = A \\cap B$ 且 $\\bigcap_{i=1}^{n} U_i \\neq \\varnothing$。\n\n"
+            "> [!TIP]\n"
+            "> 验证 5 种提示块样式与字体方案切换无报错。\n",
+            encoding="utf-8",
+        )
+        for st in ("surface", "hanging", "rule", "frame", "leftbar"):
+            out_s = tmp_dir / f"callout_{st}"
+            run([
+                sys.executable, str(BUILD), str(style_md),
+                "--format", "pdf", "--callout-style", st, "-o", str(out_s),
+            ])
+            verify_pdf(out_s.with_suffix(".pdf"), min_pages=1, expect_links=False)
+        for fp in ("editorial", "modern", "wenkai"):
+            out_f = tmp_dir / f"font_{fp}"
+            run([
+                sys.executable, str(BUILD), str(style_md),
+                "--format", "pdf", "--font-pack", fp, "-o", str(out_f),
+            ])
+            verify_pdf(out_f.with_suffix(".pdf"), min_pages=1, expect_links=False)
+        print("  [OK] All 5 callout styles, font packs, quote_font override & Typst 0.14 `\\cap` verified")
 
     print("\nALL SMOKE TESTS PASSED!")
 
