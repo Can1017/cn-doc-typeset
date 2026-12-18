@@ -111,12 +111,14 @@ def discover_user_font_paths() -> List[str]:
     return [str(p) for p in candidates if p.is_dir()]
 
 ADMONITION_META = {
-    "NOTE": ("注", 'rgb("#2563EB")', 'rgb("#EFF6FF")', "2563EB", "EFF6FF"),
-    "TIP": ("提示", 'rgb("#0D9488")', 'rgb("#F0FDFA")', "0D9488", "F0FDFA"),
-    "IMPORTANT": ("重要", 'rgb("#4F46E5")', 'rgb("#EEF2FF")', "4F46E5", "EEF2FF"),
-    "WARNING": ("注意", 'rgb("#D97706")', 'rgb("#FFFBEB")', "D97706", "FFFBEB"),
-    "CAUTION": ("警示", 'rgb("#DC2626")', 'rgb("#FEF2F2")', "DC2626", "FEF2F2"),
+    "NOTE": ("注", 'rgb("#2C4A7E")', 'rgb("#F4F5F8")', "2C4A7E", "F4F5F8"),
+    "TIP": ("提示", 'rgb("#1F6E5C")', 'rgb("#F2F7F5")', "1F6E5C", "F2F7F5"),
+    "IMPORTANT": ("重要", 'rgb("#3A357A")', 'rgb("#F4F3F9")', "3A357A", "F4F3F9"),
+    "WARNING": ("注意", 'rgb("#9A5518")', 'rgb("#FAF6EE")', "9A5518", "FAF6EE"),
+    "CAUTION": ("警示", 'rgb("#8B2635")', 'rgb("#FAF2F3")', "8B2635", "FAF2F3"),
 }
+
+CALLOUT_STYLES = ("surface", "hanging", "rule", "frame", "leftbar")
 
 # Genre presets following authoritative publishing standards:
 #   - academic: GB/T 7713.1 & university thesis / formal research report (pure black, 2em CJK indent, TOC)
@@ -196,6 +198,7 @@ def resolve_options(
     header_opt: str = "auto",
     theme_opt: str = "auto",
     font_pack_opt: str = "auto",
+    callout_style_opt: str = "auto",
     numbering_opt: str = "auto",
     cover_opt: str = "auto",
     highlight_opt: str = "auto",
@@ -236,6 +239,19 @@ def resolve_options(
         eff_font_pack = "classic"
     if eff_font_pack not in FONT_PACKS:
         raise ValueError(f"无效的字体方案 `{eff_font_pack}`，可选: {', '.join(FONT_PACKS)}")
+
+    # callout_style (default: surface = borderless warm tinted paper + diamond glyph)
+    fm_cs = meta.get("callout_style", meta.get("callout-style", "")).strip().lower()
+    if callout_style_opt != "auto":
+        eff_callout_style = callout_style_opt
+    elif fm_cs and fm_cs != "auto":
+        eff_callout_style = fm_cs
+    elif pdef.get("callout_style"):
+        eff_callout_style = str(pdef["callout_style"])
+    else:
+        eff_callout_style = "surface"
+    if eff_callout_style not in CALLOUT_STYLES:
+        raise ValueError(f"无效的提示块样式 `{eff_callout_style}`，可选: {', '.join(CALLOUT_STYLES)}")
 
     # indent (default 2em = 2 Chinese characters unless explicitly overridden or tech preset)
     fm_indent = meta.get("indent")
@@ -307,6 +323,7 @@ def resolve_options(
         "mode": eff_mode,
         "theme": eff_theme,
         "font_pack": eff_font_pack,
+        "callout_style": eff_callout_style,
         "indent": first_indent,
         "toc": use_toc,
         "header": use_header,
@@ -445,23 +462,65 @@ def style_typst_admonitions(
     typ_src: str,
     heading_fonts: str = HEADING_FONTS,
     quote_fonts: str = QUOTE_FONTS,
+    callout_style: str = "surface",
 ) -> str:
-    """Turn `#quote(block: true)[ADMONITIONTAGKIND ...]` into authoritative subtle-tint left-bar callouts."""
+    """Turn `#quote(block: true)[ADMONITIONTAGKIND ...]` into editorial print-grade callouts."""
     def _repl(m: re.Match) -> str:
         kind = m.group(1)
         body = m.group(2).strip()
         label, color, bg_color, _, _ = ADMONITION_META.get(
-            kind, ("注", 'rgb("#475569")', 'rgb("#F8FAFC")', "475569", "F8FAFC")
+            kind, ("注", 'rgb("#475569")', 'rgb("#F5F4F0")', "475569", "F5F4F0")
         )
         brk = "true" if len(body) > 450 else "false"
+        if callout_style == "hanging":
+            return (
+                f'#block(breakable: {brk}, above: 13pt, below: 13pt, width: 100%, '
+                f'inset: (y: 4pt))['
+                f'#grid(columns: (4.2em, 1fr), column-gutter: 10pt, align: top,'
+                f'[#text(font: {heading_fonts}, weight: "bold", size: 10.5pt, fill: {color})[{label}]],'
+                f'[#set par(first-line-indent: 0pt, leading: 1.24em, spacing: 0.95em, justify: true)\n'
+                f'#text(font: {quote_fonts}, size: 11pt, fill: rgb("#1F2937"))[{body}]])]'
+            )
+        if callout_style == "rule":
+            return (
+                f'#block(breakable: {brk}, above: 13pt, below: 13pt, width: 100%, '
+                f'inset: (x: 2pt, top: 2pt, bottom: 9pt), '
+                f'stroke: (bottom: 0.5pt + rgb("#CBD5E1")))['
+                f'#set par(first-line-indent: 0pt, leading: 1.24em, spacing: 0.95em, justify: true)\n'
+                f'#grid(columns: (18pt, auto, 1fr), column-gutter: 6pt, align: horizon,'
+                f'[#line(length: 100%, stroke: 1.6pt + {color})],'
+                f'[#text(font: {heading_fonts}, weight: "bold", size: 10.2pt, fill: {color})[{label}]],'
+                f'[#line(length: 100%, stroke: 0.5pt + rgb("#CBD5E1"))])\n'
+                f'#v(5pt)\n'
+                f'#text(font: {quote_fonts}, size: 11pt, fill: rgb("#1F2937"))[{body}]]'
+            )
+        if callout_style == "frame":
+            return (
+                f'#block(breakable: {brk}, above: 14pt, below: 14pt, width: 100%, '
+                f'radius: 2pt, inset: (x: 13pt, y: 10pt), '
+                f'stroke: 0.75pt + {color})['
+                f'#set par(first-line-indent: 0pt, leading: 1.24em, spacing: 0.95em, justify: true)\n'
+                f'#text(font: {heading_fonts}, weight: "bold", size: 10.5pt, fill: {color})[{label}]'
+                f'#h(0.6em)#text(font: {quote_fonts}, size: 11pt, fill: rgb("#1F2937"))[{body}]]'
+            )
+        if callout_style == "leftbar":
+            return (
+                f'#block(breakable: {brk}, above: 13pt, below: 13pt, width: 100%, '
+                f'fill: {bg_color}, radius: (right: 3pt), '
+                f'inset: (left: 12pt, right: 12pt, y: 9pt), '
+                f'stroke: (left: 2.5pt + {color}))['
+                f'#set par(first-line-indent: 0pt, leading: 1.24em, spacing: 1.0em, justify: true)\n'
+                f'#text(font: {heading_fonts}, weight: "bold", size: 11pt, fill: {color})[{label}：]'
+                f'#text(font: {quote_fonts}, size: 11pt, fill: rgb("#1F2937"))[{body}]]'
+            )
+        # Default: "surface" — borderless low-saturation warm tinted paper + diamond micro-glyph
         return (
             f'#block(breakable: {brk}, above: 13pt, below: 13pt, width: 100%, '
-            f'fill: {bg_color}, radius: (right: 3pt), '
-            f'inset: (left: 12pt, right: 12pt, y: 9pt), '
-            f'stroke: (left: 2.5pt + {color}))['
-            f'#set par(first-line-indent: 0pt, leading: 1.24em, spacing: 1.0em, justify: true)\n'
-            f'#text(font: {heading_fonts}, weight: "bold", size: 11pt, fill: {color})[{label}：]'
-            f'#text(font: {quote_fonts}, size: 11pt, fill: rgb("#1F2937"))[{body}]]'
+            f'fill: {bg_color}, radius: 3pt, '
+            f'inset: (x: 13pt, y: 10pt))['
+            f'#set par(first-line-indent: 0pt, leading: 1.24em, spacing: 0.95em, justify: true)\n'
+            f'#text(font: {heading_fonts}, weight: "bold", size: 10.6pt, fill: {color})[◆ {label}]'
+            f'#h(0.65em)#text(font: {quote_fonts}, size: 11pt, fill: rgb("#1F2937"))[{body}]]'
         )
 
     return re.sub(
@@ -649,6 +708,7 @@ def build_pdf(
     header_opt: str = "auto",
     theme: str = "auto",
     font_pack: str = "auto",
+    callout_style: str = "auto",
     numbering_opt: str = "auto",
     cover_opt: str = "auto",
     highlight_opt: str = "auto",
@@ -698,6 +758,7 @@ def build_pdf(
         header_opt=header_opt,
         theme_opt=theme,
         font_pack_opt=font_pack,
+        callout_style_opt=callout_style,
         numbering_opt=numbering_opt,
         cover_opt=cover_opt,
         highlight_opt=highlight_opt,
@@ -706,6 +767,7 @@ def build_pdf(
     eff_mode = str(opts["mode"])
     eff_theme = str(opts["theme"])
     eff_font_pack = str(opts["font_pack"])
+    eff_callout_style = str(opts["callout_style"])
     fp = FONT_PACKS[eff_font_pack]
     body_fonts = _prepend_typst_font(meta.get("body_font", ""), fp["body"])
     heading_fonts = _prepend_typst_font(meta.get("heading_font", ""), fp["heading"])
@@ -789,7 +851,12 @@ def build_pdf(
         )
     raw_typ = raw_typ.replace("#horizontalrule", "")
     raw_typ = re.sub(r"^\s*CNDOCPAGEBREAKTOKEN\s*$", "#pagebreak()", raw_typ, flags=re.M)
-    raw_typ = style_typst_admonitions(raw_typ, heading_fonts=heading_fonts, quote_fonts=quote_fonts)
+    raw_typ = style_typst_admonitions(
+        raw_typ,
+        heading_fonts=heading_fonts,
+        quote_fonts=quote_fonts,
+        callout_style=eff_callout_style,
+    )
     raw_typ = fix_typst_relation_subscripts(raw_typ)
 
     if strip_first_h1_in_typ:
@@ -1146,16 +1213,17 @@ def build_pdf(
   }})
 }}
 
-// Restrained Blockquotes (clean subtle left bar, editorial quote typeface)
+// Editorial Blockquotes (borderless warm paper tint, editorial quote typeface)
 #show quote.where(block: true): it => {{
-  set par(first-line-indent: 0pt, leading: 1.2em, justify: true)
-  set text(font: {quote_fonts}, size: 11pt, fill: rgb("#333333"))
+  set par(first-line-indent: 0pt, leading: 1.22em, justify: true)
+  set text(font: {quote_fonts}, size: 11pt, fill: rgb("#2C313A"))
   block(
     above: 12pt,
     below: 12pt,
     width: 100%,
-    inset: (left: 12pt, y: 4pt),
-    stroke: (left: 2pt + rgb("#94A3B8")),
+    fill: rgb("#F7F5F0"),
+    radius: 3pt,
+    inset: (x: 14pt, y: 9pt),
   )[#it.body]
 }}
 
@@ -1238,6 +1306,7 @@ def build_docx(
     header_opt: str = "auto",
     theme: str = "auto",
     font_pack: str = "auto",
+    callout_style: str = "auto",
     margin_tb: float = 28.0,
     margin_lr: float = 30.0,
     layout=None,
@@ -1280,10 +1349,12 @@ def build_docx(
         header_opt=header_opt,
         theme_opt=theme,
         font_pack_opt=font_pack,
+        callout_style_opt=callout_style,
         numbering_opt=numbering_opt, cover_opt=cover_opt, highlight_opt=highlight_opt,
     )
     eff_theme = str(opts["theme"])
     eff_font_pack = str(opts["font_pack"])
+    eff_callout_style = str(opts["callout_style"])
     fp = FONT_PACKS[eff_font_pack]
     use_toc = bool(opts["toc"])
     use_header = bool(opts["header"])
@@ -1705,8 +1776,12 @@ def build_docx(
             pf.space_after = Pt(9)
             ppr_a = p._p.get_or_add_pPr()
             ppr_a.append(new_el("shd", val="clear", color="auto", fill=fill_hex))
-            set_para_border(p, left={"sz": 20, "space": 10, "color": hex_col})
-            r_lbl = p.add_run(f"{label}：")
+            if eff_callout_style == "leftbar":
+                set_para_border(p, left={"sz": 20, "space": 10, "color": hex_col})
+                r_lbl = p.add_run(f"{label}：")
+            else:
+                set_para_border(p)
+                r_lbl = p.add_run(f"◆ {label}  ")
             set_font(r_lbl, 11.0, ch=CH_HEAD, bold=True, color=hex_col)
             p._p.insert(1 if p._p.pPr is not None else 0, r_lbl._r)
             for run in p.runs:
@@ -1900,6 +1975,8 @@ def main():
     ap.add_argument("--theme", choices=("auto", "black", "slate"), default="auto", help="配色主题：auto、black（纯黑经典）或 slate（深灰蓝科技）")
     ap.add_argument("--font-pack", choices=("auto", "classic", "editorial", "modern", "book", "wenkai"), default="auto",
                     help="字体方案：auto（随预设）、classic（经典国标）、editorial（思源宋+思源黑）、modern（全思源黑）、book（典雅全衬线）、wenkai（霞鹜文楷笔记）")
+    ap.add_argument("--callout-style", choices=("auto", "surface", "hanging", "rule", "frame", "leftbar"), default="auto",
+                    help="提示块样式：auto（默认 surface 无框暖纸底纹+微符号）、surface、hanging、rule、frame、leftbar")
     ap.add_argument("--margin-tb", type=float, default=28.0, help="上下页边距 mm（默认 28）")
     ap.add_argument("--margin-lr", type=float, default=30.0, help="左右页边距 mm（默认 30）")
     ap.add_argument("--bibliography", type=Path, help="使用本地 BibTeX、BibLaTeX 或 CSL JSON 文献库解析 [@key]")
@@ -2037,6 +2114,7 @@ def main():
         header_opt=args.header,
         theme=args.theme,
         font_pack=args.font_pack,
+        callout_style=args.callout_style,
         numbering_opt=args.numbering,
         cover_opt=args.cover,
         highlight_opt=args.highlight,

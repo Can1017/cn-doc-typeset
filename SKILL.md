@@ -28,7 +28,7 @@ description: >-
 
 - 先写核心结论或要解决的问题，再放依据、推理和适用边界。按读者问题组织章节。没有依据的数字、来源、承诺和人名不得补造。
 - `auto` 适合一般稿件。`memo` 适合短备忘录。`notes` 为讲义开启目录和高亮，短讲义可关闭目录。`exam` 默认黑色无目录。`tech` 自动编号并高亮代码，原稿已有手写编号时关掉自动编号。`academic` 默认目录，按实际要求添加摘要或封面。字体方案通过 `--font-pack` 或 YAML `font_pack` 选择（`classic` / `editorial` / `modern` / `book` / `wenkai`，默认随预设匹配），亦支持 `body_font`、`heading_font`、`quote_font`、`code_font`、`math_font` 单项覆盖。
-- 正文用 Markdown。行内公式用 `$...$`，独立公式用 `$$...$$`。表题置上，图片用带说明的 Markdown 图片语法。代码标明语言。提示用 GitHub 风格的 NOTE、TIP、IMPORTANT、WARNING 或 CAUTION。独立一行 `<!-- pagebreak -->` 用于答案等明确的分页要求。
+- 正文用 Markdown。行内公式用 `$...$`，独立公式用 `$$...$$`。表题置上，图片用带说明的 Markdown 图片语法。代码标明语言。提示用 GitHub 风格的 NOTE、TIP、IMPORTANT、WARNING 或 CAUTION（默认 `callout_style: surface` 无框暖纸底纹 + `◆` 微符号，亦支持 `--callout-style` / YAML `callout_style` 切换 `surface` / `hanging` / `rule` / `frame` / `leftbar`）。独立一行 `<!-- pagebreak -->` 用于答案等明确的分页要求。
 - 文献库使用 `[@key]`，检查和构建都传入 `--bibliography`。指定引用样式时构建另传 `--csl`。人工编号与自动文献库择一。参考[真实构建示例与截图](docs/examples.md)。样例数据不可当作真实证据。
 
 ## 执行
