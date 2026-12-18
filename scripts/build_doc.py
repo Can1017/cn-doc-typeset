@@ -1,27 +1,9 @@
 #!/usr/bin/env python3
-r"""
-通用中文/双语规范文档排版引擎（Markdown → 高精度 Typst PDF + 同步 Word .docx）
-
-同时适配普通文档与学术报告/学位论文（默认自动识别，支持 YAML frontmatter 与 CLI 参数覆盖）：
-  1. 普通文档 / 技术方案 / 调研备忘 / 手册（无摘要时自动启用）：
-     - 标题直接衔接正文（可选独立封面 --cover、可选目录 --toc、可选自动编号 --numbering）
-     - 阿拉伯数字连续页码（1, 2, 3…），支持 --theme black|slate 与 --indent 2em|0pt
-     - 原生支持轻量 GitHub 风格提示块（> [!NOTE] / [!TIP] / [!WARNING] / [!IMPORTANT] / [!CAUTION]）
-  2. 长篇报告 / 课程论文 / 学位论文（检测到“摘要”或开启 --mode academic 时自动启用）：
-     - 摘要与关键词独立前置页（大写罗马页码 I），可点击目录（II…），正文重置阿拉伯页码 1 起
-     - 自动支持 GB/T 7714 悬挂缩进参考文献与附录分页
-
-跨平台与排版特性：
-  - 跨平台中英文字体回退链：无缝兼容 macOS / Windows / Linux（Noto/Source Han）
-  - 全自动标准三线表：自动按单元格视觉宽度估算比例列宽与列对齐；短表完整不拆页，长表跨页重复表头与底线
-  - 图片防撑页保护：保留 Markdown 显式宽度 {width=70%}，并自动限制最大高度（175mm）防止竖长图溢出
-  - Word (.docx) 完整同步：内嵌真实书签、动态 TOC 域 + PAGEREF 域与分节符双页码体系
-
-依赖：
-  - pandoc（PATH 或 ~/.local/bin/pandoc）
-  - typst / python-docx（推荐使用 `uv run --with typst --with python-docx python3 ...`）
-"""
-
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["typst", "python-docx>=1.1", "pymupdf>=1.24"]
+# ///
+"""Build editable Word and PDF documents from Chinese or bilingual Markdown."""
 from __future__ import annotations
 import argparse
 import json
@@ -341,16 +323,21 @@ def preprocess_admonitions_md(md_text: str) -> str:
 
 def fix_typst_relation_subscripts(typ_src: str) -> str:
     """
-    In Typst math, attaching `_...` directly to relation symbols such as `lt.eq_P` places the
-    subscript directly underneath the operator (colliding with tight lines in TOCs and tables).
-    Wrapping the relation operator in `scripts(...)` restores LaTeX-style bottom-right subscripts.
+    Normalize Pandoc-emitted Typst math for Typst 0.14+ compatibility and clean script placement:
+      1. Wrap relation symbols (`lt.eq_P`, etc.) in `scripts(...)` so subscripts sit bottom-right
+         rather than underneath the operator (preventing tight line collisions in TOCs/tables).
+      2. Map removed Typst 0.13 aliases emitted by older Pandoc (e.g. `pypandoc-binary` emitting
+         `sect` / `sect.big` for `\\cap` / `\\bigcap`) to their Typst 0.14+ names (`inter`).
     """
     rel_pat = re.compile(
         r"(?<![A-Za-z.])(lt\.eq|gt\.eq|prec|succ|equiv|approx|subset\.eq|subset)(?=_)"
     )
+    sect_pat = re.compile(r"(?<![A-Za-z.])sect(?=\b|\.)")
 
     def _fix_math(m: re.Match) -> str:
-        return rel_pat.sub(r"scripts(\1)", m.group(0))
+        s = rel_pat.sub(r"scripts(\1)", m.group(0))
+        s = sect_pat.sub("inter", s)
+        return s
 
     return re.sub(r"\$[^$]+\$", _fix_math, typ_src)
 
@@ -564,6 +551,7 @@ def build_pdf(
     margin_tb: float = 28.0,
     margin_lr: float = 30.0,
     layout=None,
+    citation_args=(),
 ) -> None:
     import typst
 
@@ -662,6 +650,7 @@ def build_pdf(
             str(prep_md_path),
             "--from=markdown+tex_math_dollars+footnotes+pipe_tables+implicit_figures+fenced_code_blocks+link_attributes",
             "--to=typst",
+            *citation_args,
             "--wrap=none",
             "-o",
             str(body_typ),
@@ -678,6 +667,12 @@ def build_pdf(
 
     if strip_first_h1_in_typ:
         raw_typ = re.sub(r"^=\s+.+\n(?:<[^>]+>\n)?", "", raw_typ, count=1, flags=re.M)
+
+    # A lone H1 can become the title. Never export an empty contents page.
+    if use_toc and not re.search(r"^(?:={1,3}\s|#heading\()", raw_typ, re.M):
+        use_toc = False
+    if has_abstract and not re.search(r"^=\s", raw_typ, re.M):
+        has_abstract = False
 
     abs_body = ""
     kw_block = ""
@@ -1104,6 +1099,7 @@ def build_docx(
     margin_tb: float = 28.0,
     margin_lr: float = 30.0,
     layout=None,
+    citation_args=(),
     numbering_opt: str = "auto",
     cover_opt: str = "auto",
     highlight_opt: str = "auto",
@@ -1278,6 +1274,7 @@ def build_docx(
                 str(prep_md_path),
                 "--from=markdown+tex_math_dollars+footnotes+pipe_tables+implicit_figures+fenced_code_blocks+link_attributes",
                 "--to=docx",
+                *citation_args,
                 f"--resource-path={input_md.parent}",
                 *([] if opts["highlight"] else ["--syntax-highlighting=none"]),
                 "-o",
@@ -1736,6 +1733,8 @@ def main():
     ap.add_argument("--theme", choices=("auto", "black", "slate"), default="auto", help="配色主题：auto、black（纯黑经典）或 slate（深灰蓝科技）")
     ap.add_argument("--margin-tb", type=float, default=28.0, help="上下页边距 mm（默认 28）")
     ap.add_argument("--margin-lr", type=float, default=30.0, help="左右页边距 mm（默认 30）")
+    ap.add_argument("--bibliography", type=Path, help="使用本地 BibTeX、BibLaTeX 或 CSL JSON 文献库解析 [@key]")
+    ap.add_argument("--csl", type=Path, help="与 --bibliography 一起使用的本地 CSL 引用样式")
     ap.add_argument("--template", type=Path, help="仅提取并应用版式（.docx/.dotx/文本型 .pdf）")
     ap.add_argument("--save-layout", metavar="@NAME",help="将 --template 提取的版式另存为 @名称 或 JSON 文件")
     ap.add_argument("--list-templates",action="store_true",help="列出本地版式库")
@@ -1763,9 +1762,11 @@ def main():
     if args.preview and (args.preview.resolve() == in_md or args.preview.is_symlink()):
         ap.error("请使用独立的预览文件路径")
     if args.output:
-        out_base = Path(args.output).resolve()
-        out_pdf = out_base.with_suffix(".pdf")
-        out_docx = out_base.with_suffix(".docx")
+        out_base = Path(args.output).expanduser().absolute()
+        if out_base.suffix.lower() in (".pdf", ".docx"):
+            out_base = out_base.with_suffix("")
+        out_pdf = Path(str(out_base) + ".pdf")
+        out_docx = Path(str(out_base) + ".docx")
     else:
         out_pdf = in_md.with_suffix(".pdf")
         out_docx = in_md.with_suffix(".docx")
@@ -1793,10 +1794,25 @@ def main():
             layout["page"] = page
         except (ValueError, OSError, BadZipFile, KeyError, ParseError) as e:
             ap.error(f"无法使用模板 {e}")
-    options = dict(preset=args.preset, mode=args.mode, toc_opt=args.toc, indent_opt=args.indent,
+    citation_args = []
+    if args.csl and not args.bibliography:
+        ap.error("--csl 需要 --bibliography")
+    if args.bibliography:
+        for path in (args.bibliography,args.csl):
+            if path and not path.expanduser().is_file():
+                ap.error(f"未找到文献库或样式文件 {path}")
+        citation_args = ["--citeproc", "--fail-if-warnings", "--bibliography", str(args.bibliography.expanduser().resolve())]
+        raw = in_md.read_text(encoding="utf-8")
+        if not re.search(r"^#+\s+(参考文献|References)\s*$|^reference-section-title:|\{#refs[ .}]",raw,re.I|re.M):
+            citation_args.extend(["--metadata","reference-section-title=参考文献"])
+        if args.csl:
+            citation_args.extend(["--csl", str(args.csl.expanduser().resolve())])
+    options = dict(citation_args=citation_args,preset=args.preset, mode=args.mode, toc_opt=args.toc, indent_opt=args.indent,
                    header_opt=args.header, theme=args.theme, numbering_opt=args.numbering,
                    cover_opt=args.cover, highlight_opt=args.highlight, margin_tb=args.margin_tb,
                    margin_lr=args.margin_lr, layout=layout)
+    target_dir = args.preview.parent if args.preview else out_pdf.parent
+    target_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         need_pdf = args.format in ("both","pdf")
         keep_word = args.format in ("both","docx") and not args.preview
