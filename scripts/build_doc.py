@@ -689,9 +689,10 @@ def build_pdf(
                 kw_block = "\n\n".join(parts[1:])
 
     # Optional academic References & Appendix styling (only activates when present!)
+    ref_break = "#pagebreak()\n" if eff_mode=="academic" and not citation_args else ""
     main_typ = re.sub(
         r"\n=\s+参考文献\b",
-        '\n#pagebreak()\n#set heading(numbering: none)\n= 参考文献\n#set par(first-line-indent: 0pt, hanging-indent: 2.2em, leading: 1.0em, spacing: 1.15em)\n#set text(size: 10.5pt)\n',
+        '\n' + ref_break + '#set heading(numbering: none)\n= 参考文献\n#set par(first-line-indent: 0pt, hanging-indent: 2.2em, leading: 1.0em, spacing: 1.15em)\n#set text(size: 10.5pt)\n',
         main_typ,
     )
     main_typ = re.sub(
@@ -1565,7 +1566,7 @@ def build_docx(
             pf.keep_with_next = True
             pf.first_line_indent = Pt(0)
             set_para_border(p)
-            if txt in ("参考文献", "附录"):
+            if txt == "附录" or (txt == "参考文献" and opts["mode"] == "academic" and not citation_args):
                 pf.page_break_before = True
             continue
         if sn in ("Heading 2", "Heading 3"):
@@ -1735,7 +1736,7 @@ def main():
     ap.add_argument("--margin-lr", type=float, default=30.0, help="左右页边距 mm（默认 30）")
     ap.add_argument("--bibliography", type=Path, help="使用本地 BibTeX、BibLaTeX 或 CSL JSON 文献库解析 [@key]")
     ap.add_argument("--csl", type=Path, help="与 --bibliography 一起使用的本地 CSL 引用样式")
-    ap.add_argument("--template", type=Path, help="仅提取并应用版式（.docx/.dotx/文本型 .pdf）")
+    ap.add_argument("--template", type=Path, help="提取并应用版式（.docx/.dotx/文本型 .pdf/.json/@名称）")
     ap.add_argument("--save-layout", metavar="@NAME",help="将 --template 提取的版式另存为 @名称 或 JSON 文件")
     ap.add_argument("--list-templates",action="store_true",help="列出本地版式库")
     ap.add_argument("--preview",type=Path,metavar="FILE.png",help="只预览首页，不写正式文档")
@@ -1795,26 +1796,57 @@ def main():
         except (ValueError, OSError, BadZipFile, KeyError, ParseError) as e:
             ap.error(f"无法使用模板 {e}")
     citation_args = []
+    raw = in_md.read_text(encoding="utf-8")
+    if not args.bibliography:
+        if re.search(r"\[\s*-?@\w", raw):
+            # Confirm with the same Markdown parser to exclude code, literals and examples.
+            parsed = subprocess.run(
+                [find_pandoc(), str(in_md), "--from=markdown", "--to=json"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            if re.search(r'"t"\s*:\s*"Cite"', parsed.stdout):
+                ap.error("原稿含文献引用 [@key]，请用 --bibliography 指定本地文献库")
     if args.csl and not args.bibliography:
         ap.error("--csl 需要 --bibliography")
     if args.bibliography:
-        for path in (args.bibliography,args.csl):
+        for path in (args.bibliography, args.csl):
             if path and not path.expanduser().is_file():
                 ap.error(f"未找到文献库或样式文件 {path}")
-        citation_args = ["--citeproc", "--fail-if-warnings", "--bibliography", str(args.bibliography.expanduser().resolve())]
-        raw = in_md.read_text(encoding="utf-8")
-        if not re.search(r"^#+\s+(参考文献|References)\s*$|^reference-section-title:|\{#refs[ .}]",raw,re.I|re.M):
-            citation_args.extend(["--metadata","reference-section-title=参考文献"])
+        citation_args = [
+            "--citeproc",
+            "--fail-if-warnings",
+            "--bibliography",
+            str(args.bibliography.expanduser().resolve()),
+        ]
+        if not re.search(
+            r"^#+\s+(参考文献|References)\s*$|^reference-section-title:|\{#refs[ .}]",
+            raw,
+            re.I | re.M,
+        ):
+            citation_args.extend(["--metadata", "reference-section-title=参考文献"])
         if args.csl:
             citation_args.extend(["--csl", str(args.csl.expanduser().resolve())])
-    options = dict(citation_args=citation_args,preset=args.preset, mode=args.mode, toc_opt=args.toc, indent_opt=args.indent,
-                   header_opt=args.header, theme=args.theme, numbering_opt=args.numbering,
-                   cover_opt=args.cover, highlight_opt=args.highlight, margin_tb=args.margin_tb,
-                   margin_lr=args.margin_lr, layout=layout)
+    options = dict(
+        citation_args=citation_args,
+        preset=args.preset,
+        mode=args.mode,
+        toc_opt=args.toc,
+        indent_opt=args.indent,
+        header_opt=args.header,
+        theme=args.theme,
+        numbering_opt=args.numbering,
+        cover_opt=args.cover,
+        highlight_opt=args.highlight,
+        margin_tb=args.margin_tb,
+        margin_lr=args.margin_lr,
+        layout=layout,
+    )
     target_dir = args.preview.parent if args.preview else out_pdf.parent
     target_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
-        need_pdf = args.format in ("both","pdf")
+        need_pdf = args.format in ("both", "pdf")
         keep_word = args.format in ("both","docx") and not args.preview
         # Stage both formats so failed validation doesn't replace a previous output.
         pdf = Path(folder)/"result.pdf"
@@ -1846,4 +1878,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit(f"{Path(exc.cmd[0]).name} 运行失败，请检查上方诊断信息") from None

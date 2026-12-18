@@ -1,99 +1,74 @@
-# cn-doc-typeset
+# cn-doc-typeset · 中文与双语文档写作
 
-通用中文 / 双语规范文档排版 Agent Skill（Markdown → 高精度 Typst PDF + 同步 Word `.docx`）。
+把一段需求、现有 Markdown 或一份参考范文，整理成可编辑的 Word 和适合阅读、打印的 PDF。直接调用就能使用内置排版。也可以只借用范文的版式，或保留现有 Word 表单并填写指定字段。
 
-适用于 **Antigravity**、**Codex**、**Claude Code**、**Cursor** 等支持 Agent Skills 规范的工具链，原生兼容 **macOS / Windows / Linux**。
+[安装与试跑](#安装与试跑) · [写作实例](docs/examples.md) · [模板与表单](references/template_workflow.md) · [AI 执行说明](SKILL.md) · [测试](#测试)
 
-## 参考现成文档排版
+## 同一篇讲义，两种版式
 
-不指定模板时保留内置预设。要按指定范文排版，在本目录运行下列命令。输出名请与参考文件区分。
+> 给初学者写一页讲义。用只剩一个元素的例子解释二分查找为什么会死循环，再给出 Python 实现和一个重复值测试。不要目录。
 
-```bash
-uv run --with typst --with python-docx python scripts/build_doc.py draft.md -o default
-uv run --with typst --with python-docx python scripts/build_doc.py draft.md --template example.docx -o custom
-uv run --with typst --with python-docx --with pymupdf python scripts/build_doc.py draft.md --template example.pdf -o from_pdf
-```
+下面两张图均为实际导出的 PDF 首页，点击可放大。[讲义原稿](examples/lesson.md)中的文字、代码与公式完全相同。
 
-Word 版式来源可以是 DOCX 或 DOTX。脚本读取末节纸张、页边距、常见命名样式及部分段落的直接格式。PDF 仅估计纸张、正文和主标题的部分属性，扫描件不支持。控制台显示提取结果。已识别的属性优先，未覆盖部分使用预设。复杂页眉、标识、表格及分节结构不随范文复制。PDF 与 Word 的换行和分页可能不同。版式测试可运行 `uv run --with python-docx --with typst --with pymupdf python tests/test_template.py`。
+| 内置讲义版 | 套用[研讨课版式](examples/seminar.json) |
+|:---:|:---:|
+| [![蓝色居中标题，正文首行缩进的讲义](docs/previews/lesson.png)](docs/previews/lesson.png) | [![暖棕色左对齐标题，正文顶格的讲义](docs/previews/seminar.png)](docs/previews/seminar.png) |
 
-安装脚本遇到其他已有路径时会跳过并报告，不覆盖独立副本。
+## 安装与试跑
 
-## 版式库、固定表单与检查
-
-[模板操作说明](references/template_workflow.md) 包含 JSON 示例、支持的属性和适用范围。无需安装脚本即可在仓库根目录试用。
+先安装 [uv](https://docs.astral.sh/uv/) 和 [Pandoc](https://pandoc.org/installing.html)。本项目在本机使用 Pandoc 3.14 测试。首次运行 uv 会准备 Python 依赖。Linux 还需要中文字体，例如 Noto CJK。
 
 ```bash
-# 保存版式并只预览第一页。@名称 由本机版式库管理
-uv run --with typst --with pymupdf python scripts/build_doc.py draft.md --template example.docx --save-layout @课程 --preview preview.png
-python3 scripts/build_doc.py --list-templates
-uv run --with typst --with python-docx python scripts/build_doc.py draft.md --template @课程 -o result
-
-# 保留表单结构，先查看字段，再用 JSON 填充已有的 {{字段名}}
-uv run --with lxml python scripts/fill_docx.py form.docx
-uv run --with lxml python scripts/fill_docx.py form.docx --data fields.json -o completed.docx
-
-# 扫描所有页面并渲染首尾、图表、公式、代码及待检查页
-uv run --with pymupdf --with pypdf --with pypdfium2 --with pillow python scripts/inspect_pdf.py result.pdf --report checks.json --out-dir previews
+git clone https://github.com/Can1017/cn-doc-typeset.git
+cd cn-doc-typeset
+uv run scripts/build_doc.py examples/lesson.md -o out/lesson
+uv run scripts/build_doc.py examples/lesson.md --template examples/seminar.json -o out/seminar
 ```
 
-默认 PDF 用 Typst 排版。Word 使用动态目录域，打开时请求更新。需要在不刷新域的阅读器中显示目录页码时，加 `--refresh-toc`。若要求两个文件采用相同的分页方式，使用 `--pdf-engine libreoffice`，根据生成的 DOCX 排版并回填实际目录页码。两种选项均需安装 LibreOffice，确保 PATH 下有 soffice，并在 uv 命令中增加 `--with pymupdf`。不同机器上的字体及 Microsoft Word 版本仍可能改变分页。
+打开 `out/lesson.pdf` 和 `out/lesson.docx` 即可核对。第二条构建命令输出另一组文件。同一输出名会替换旧成品，重要版本请换名。只需 PDF 时加 `--format pdf`，只需 Word 时加 `--format docx`。
 
-检查脚本的 `--strict` 在有待检查项时返回退出码 2。短尾页、标题位置和代码跨页属于启发式提示，需结合预览判断。缺少 PyMuPDF 时，auto 会改为渲染全部页面，JSON 报告及严格模式需要该依赖。
+**作为 AI 技能安装**　将仓库保存在固定位置。在 macOS 或 Linux 仓库根目录运行 `bash install.sh`，重新打开会话后调用 `$cn-doc-typeset`。安装脚本为检测到的客户端建立软链接，遇到冲突会保留原路径并提示。已有链接指向本仓库时，在仓库里运行 `git pull --ff-only` 即可更新。Windows 可直接使用上面的 uv 命令。
 
-## 核心特性
+## 按任务选入口
 
-- **普通文档与学术报告自适应**：
-  - **普通文档 / 技术方案 / 调研备忘 / 手册**：无摘要时自动直出正文（无多余摘要页、无强加目录或参考文献，阿拉伯页码连续编号 `1, 2, 3…`）。
-  - **长篇报告 / 课程论文 / 学位论文**：检测到 `摘　要` 或指定 `--mode academic` / `--toc on` 时，自动启用前置罗马页码（`I, II…`）、可点击目录、正文阿拉伯页码重置（`1, 2, 3…`）、GB/T 7714 悬挂缩进参考文献与附录分页。
-  - **可选增强能力**：独立正式封面（`--cover on`）、多级章节自动编号（`--numbering on`）、GitHub 风格轻量提示块（`> [!NOTE]` / `[!TIP]` / `[!WARNING]` / `[!IMPORTANT]` / `[!CAUTION]`）、科技风代码语法高亮（`--theme slate` 默认开启）。
-- **跨平台出版级排版美学**：
-  - 跨平台中英文字体回退链（覆盖 macOS `Songti/Heiti SC`、Windows `SimSun/SimHei/Microsoft YaHei`、Linux `Noto/Source Han CJK`），A4 留白（上下 28 mm、左右 30 mm），等效 Word **1.5 倍行距**，无课本底纹框、无标题下装饰横线。
-- **全自动标准三线表与图片防撑页**：
-  - 自动按单元格视觉宽度估算列宽与列对齐；短表不拆页、长表跨页自动重复表头与封口线。
-  - 尊重 Markdown 显式图片宽度（`{width=70%}`），同时对竖长图自动施加 `175 mm` 高度上限防止溢出单页。
-- **Word `.docx` 真动态目录同步**：
-  - 内嵌 Word 真实书签、动态 `TOC` + `PAGEREF` 域（右键“更新域”可自动刷新页码）以及前后置分节符双页码。
-- **全平台视觉验收**：
-  - `scripts/inspect_pdf.py` 在 macOS 上调用原生 `PDFKit`，在 Linux / Windows 上自动切换为 `pypdf + pypdfium2`，一键检查书签、可点击链接并渲染 PNG 供 Agent 肉眼验收。
+| 你可以这样说 | 处理方式 |
+|---|---|
+| “把这些观察记录写成一页给馆长看的建议。” | [决策备忘录](examples/decision_memo.md)先给建议，再说明数据和判断条件 |
+| “只润色语句，保留原有术语和数字。” | 按[写作指南](references/writing_and_style_guide.md)限定改动，逐项核对事实 |
+| “按学校发的 Word 样例排版，不带入旧姓名。” | 用 `--template` 提取样式，也可参考 DOTX 或文本型 PDF |
+| “保留校徽和原表格，只填写指定字段。” | 用 [fill_docx.py](references/template_workflow.md#填写固定-word-表单) 填写已有的 `{{字段名}}` |
+| “出一套 20 分随堂练习，答案另起一页。” | [试卷示例](examples/practice_exam.md)用显式分页分开题目和答案 |
+| “按文献库生成引用，采用给定的期刊样式。” | [阅读记录](examples/reading_note.md)使用 `[@key]`，传入文献库和可选 CSL 文件 |
 
-## 跨设备一键安装 / 更新
+## 常用操作
+
+以下命令在仓库根目录执行。示例采用内置素材，可以直接试跑。
 
 ```bash
-# 首次安装（克隆并自动软链至本机已安装的 Antigravity / Codex / Claude Code / Cursor）
-git clone https://github.com/Can1017/cn-doc-typeset.git ~/.agent-skills/cn-doc-typeset
-bash ~/.agent-skills/cn-doc-typeset/install.sh
+# 检查原稿。提示中带原文行号，不改文件
+uv run scripts/check_draft.py examples/decision_memo.md examples/lesson.md
 
-# 后续更新（任意设备拉取最新即可，所有 harness 软链自动同步）
-git -C ~/.agent-skills/cn-doc-typeset pull
+# 保存可复用的版式并预览首页，不输出正式文档
+uv run scripts/build_doc.py examples/lesson.md --template examples/seminar.json --save-layout @研讨课 --preview out/preview.png
+uv run scripts/build_doc.py --list-templates
+uv run scripts/build_doc.py examples/lesson.md --template @研讨课 -o out/reused
+
+# 文献库演示。采用指定 CSL 时追加 --csl 路径
+uv run scripts/check_draft.py examples/reading_note.md --bibliography examples/sample.bib
+uv run scripts/build_doc.py examples/reading_note.md --bibliography examples/sample.bib -o out/reading
+
+# 检查实际导出的 PDF，生成逐页报告和重点页图片
+uv run scripts/inspect_pdf.py out/lesson.pdf --report out/check.json --out-dir out/previews
 ```
 
-### 依赖准备（macOS / Linux / Windows）
+[组合示例](docs/examples.md#带引用的短稿)演示如何同时使用 memo 预设、JSON 范文样式与 BibTeX。
 
-- [uv](https://docs.astral.sh/uv/)（自动按需缓存 `typst`、`python-docx`、`pypdf`、`pypdfium2`，不污染全局 Python）
-- [pandoc](https://pandoc.org/)（macOS：`brew install pandoc` 或放至 `~/.local/bin/pandoc`；建议使用已验证的 3.14 或更新版本，较旧发行版可能缺少 Typst 支持）
-- Linux 建议安装中文字体：`sudo apt install fonts-noto-cjk`
+模板名默认保存在 `~/.config/cn-doc-typeset/templates`，同名配置不会被覆盖。可用 `CN_DOC_TEMPLATE_DIR` 指定其他目录。把示例中的 JSON 换成实际 DOCX 路径，即可从范文开始。详见[版式参数及限制](references/template_workflow.md)。
 
-## 命令行快速使用
+**如何选择 PDF 引擎**　默认 Typst 可独立排版。Word 目录在打开时请求刷新，部分预览器会显示空白页码。需预填目录页码时加 `--refresh-toc`。需按 Word 文档的分页生成 PDF 时加 `--pdf-engine libreoffice`。这两种操作都要求 PATH 中有 LibreOffice 的 soffice。Microsoft Word 的字体和分页仍可能不同。
 
-```bash
-# 1. 普通技术方案（科技灰蓝主题、无首行缩进、自动编号、轻量提示块、PDF + DOCX）
-uv run --with typst --with python-docx python3 scripts/build_doc.py \
-  examples/tech_proposal.md --theme slate --indent 0pt --numbering on
-
-# 2. 学术报告 / 课程论文（纯黑经典、含独立封面 + 摘要 + 可点击目录 + GB/T 7714 文献）
-uv run --with typst --with python-docx python3 scripts/build_doc.py \
-  examples/academic_report.md --cover on --toc on
-
-# 3. 跨平台 PDF 视觉与链接自检
-uv run --with pypdf --with pypdfium2 --with pillow python3 scripts/inspect_pdf.py examples/tech_proposal.pdf --pages all
-```
+**检查的边界**　稿件检查能发现常见占位符、标题跳级、缺图、脚注和手写编号文献问题。PDF 检查会提示疑似缺字、越界和分页问题。两个检查命令都可加 `--strict`，有提示时返回退出码 2。仍需人工核实论据、图表、公式和页码。遇到问题可查[排版排错表](references/typst_cn_pitfalls.md)。
 
 ## 测试
 
-```bash
-uv run --with typst --with python-docx --with pypdf --with pypdfium2 --with pillow python tests/run_smoke_tests.py
-uv run --with typst --with python-docx --with pymupdf python tests/test_template.py
-uv run --with typst --with python-docx --with pypdf --with pypdfium2 --with pillow --with pymupdf python tests/test_workflows.py
-```
-
-工作流测试在检测到 LibreOffice 后会额外检查重复标题对应的目录页码和独立封面。所有测试在临时目录内生成文件。
+[场景测试说明](docs/testing.md)列出了测试范围和复现命令。测试在临时目录运行示例。GitHub Actions 在 Linux 上额外验证 LibreOffice。完整命令参数见 `uv run scripts/build_doc.py --help`。

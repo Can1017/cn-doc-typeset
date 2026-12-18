@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""
-Cross-platform PDF inspection helper:
-  - macOS: uses native Swift PDFKit + AppKit (zero extra Python deps)
-  - Linux / Windows: automatically falls back to pypdf + pypdfium2
-    (run via `uv run --with pypdf --with pypdfium2 --with pillow python3 inspect_pdf.py ...`)
-"""
-
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["pymupdf>=1.24", "pypdf", "pypdfium2", "pillow"]
+# ///
+"""Scan pages for common layout issues and render selected previews."""
 from __future__ import annotations
 import argparse
 import json

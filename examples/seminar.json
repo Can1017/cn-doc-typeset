@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "page": {"top": 24, "bottom": 24, "left": 26, "right": 26},
+  "title": {"pt": 23, "bold": true, "align": "left", "color": "7B3220", "before": 10, "after": 12},
+  "subtitle": {"pt": 13, "align": "left", "color": "754C3A"},
+  "body": {"pt": 12.5, "indent": 0, "line": 23, "exact": true, "after": 7},
+  "h1": {"pt": 16, "color": "80402E", "before": 24, "after": 11}
+}

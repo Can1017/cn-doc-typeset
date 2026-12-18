@@ -1,3 +1,8 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["lxml"]
+# ///
 """Fill explicit {{fields}} in trusted DOCX forms, preserving the package."""
 
 import argparse

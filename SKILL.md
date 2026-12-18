@@ -1,50 +1,57 @@
 ---
 name: cn-doc-typeset
 description: >-
-  Draft and typeset Chinese or bilingual reports, handouts, proposals and papers
-  for delivery as PDF or editable Word from Markdown. Match the layout of an
-  explicitly selected Word or PDF example, or fill a DOCX form with named fields.
-  Use for formatted document deliverables, not ordinary chat rewrites.
+  撰写、修订和排版中文或中英双语报告、方案、讲义、试卷与论文，尤其适合需要
+  Markdown、Word、PDF 成品，指定 Word 或 PDF 范文版式，或填写有占位符的 DOCX 表单。
+  Use for formatted writing and template-based document delivery. Skip ordinary chat rewrites,
+  arbitrary PDF editing and tracked changes on an existing Word file.
 ---
 
-# 中文与双语文档排版
+# 中文与双语文稿
 
-从这份 SKILL.md 所在目录运行脚本，输入和输出可用绝对路径。保留用户原稿与参考文件。已有文件用作资料来源时，区分内容参考和格式参考。
+从这份 SKILL.md 所在目录调用脚本。项目文件使用绝对路径，输出写到用户的项目目录。保留输入文件和范文。已有版本需要保留时指定新输出名。
 
-## 选择工作方式
+## 先区分任务
 
-1. **直接调用**。默认沿用内置排版，无需追问模板或自行查找范文。按文体选择预设，不强加封面、摘要或参考文献。
-2. **照范文排版**。用户明确要求参照现有 Word、DOTX 或文本型 PDF 的版式时使用 `--template`。可保存、预览、校正和复用 JSON 版式。先读 [模板操作说明](references/template_workflow.md)。
-3. **填写既有表单**。用户要求保留表单、校徽、页眉等原始结构时，检查占位符并按[固定表单说明](references/template_workflow.md#填写固定-word-表单)使用 fill_docx.py。别把普通范文原文带入新稿。
-
-## 编写与导出
-
-撰写正式文稿时参考[写作指南](references/writing_and_style_guide.md)。已有原稿只按请求改动。用 Markdown 表示层级、列表、脚注、管道表格和 LaTeX 数学公式。图注置下、表题置上。代码使用带语言的围栏，提示框使用 GitHub 风格的 NOTE、TIP、IMPORTANT、WARNING、CAUTION，显式分页用单独一行 `<!-- pagebreak -->`。参考[技术方案](examples/tech_proposal.md)和[学术报告](examples/academic_report.md)。
-
-| 预设 | 默认用途与格式 |
+| 用户要做什么 | 采取的动作 |
 |---|---|
-| auto | 按摘要判断文体，普通中文正文首行缩进两字 |
-| academic | 学术报告，黑色、目录、前置页和正文独立编号 |
-| tech | 技术文档，蓝灰标题、顶格正文、章节编号、代码高亮 |
-| notes | 讲义，目录、代码高亮、彩色提示框 |
-| exam | 试卷，黑色、无目录，题目与答案可显式分页 |
-| memo | 备忘与速记，简短、无目录 |
+| 新写、扩写或润色 | 读[写作指南](references/writing_and_style_guide.md)。先判断读者要理解什么或做什么。按请求控制修改范围 |
+| 只排版已有稿 | 保留数字、文字、公式和引用。发现内容疑点单列告知，避免顺手改写 |
+| 直接调用，没提模板 | 按文体选内置预设。无需寻找或索要模板 |
+| 提供附件作为资料 | 用其内容。只有明确要求仿照版式时才用 `--template` |
+| 借用范文版式或复用命名模板 | 读[模板操作说明](references/template_workflow.md)，先看识别值。有必要时预览，检查回退样式。仅在需要复用时保存 |
+| 保留表单结构并填写 | 读[固定表单说明](references/template_workflow.md#填写固定-word-表单)。先列字段。缺少实际值时不要编造。无占位符的表单或需要修订痕迹时用原生 Word 编辑流程 |
 
-需要 Pandoc 与 uv。默认生成 PDF 和 DOCX，同一输出基名会替换旧结果。只需一种格式可用 `--format pdf` 或 `--format docx`。用 `--help` 查完整参数。Markdown 可选元数据包括 title、subtitle、org、author、date、preset、mode、theme、indent、toc、cover、header、numbering、highlight。开关在文稿中用 true 或 false，命令行用 on 或 off。
+信息充分就直接写。若缺少关键证据、读者或决定会实质改变结论，优先查已有材料，再合并询问。用户只要文稿或评审时，交付相应结果即可。
+
+## 写稿与选版
+
+- 先写核心结论或要解决的问题，再放依据、推理和适用边界。按读者问题组织章节。没有依据的数字、来源、承诺和人名不得补造。
+- `auto` 适合一般稿件。`memo` 适合短备忘录。`notes` 为讲义开启目录和高亮，短讲义可关闭目录。`exam` 默认黑色无目录。`tech` 自动编号并高亮代码，原稿已有手写编号时关掉自动编号。`academic` 默认目录，按实际要求添加摘要或封面。
+- 正文用 Markdown。行内公式用 `$...$`，独立公式用 `$$...$$`。表题置上，图片用带说明的 Markdown 图片语法。代码标明语言。提示用 GitHub 风格的 NOTE、TIP、IMPORTANT、WARNING 或 CAUTION。独立一行 `<!-- pagebreak -->` 用于答案等明确的分页要求。
+- 文献库使用 `[@key]`，检查和构建都传入 `--bibliography`。指定引用样式时构建另传 `--csl`。人工编号与自动文献库择一。参考[真实构建示例与截图](docs/examples.md)。样例数据不可当作真实证据。
+
+## 执行
+
+命令中的 draft.md 和 out/result 换成实际路径。需要 uv 与 Pandoc。脚本声明了 Python 依赖。
 
 ```bash
-uv run --with typst --with python-docx python scripts/build_doc.py draft.md -o result
-uv run --with typst --with python-docx python scripts/build_doc.py report.md --preset academic --cover on --toc on -o report-formatted
+uv run scripts/check_draft.py draft.md
+uv run scripts/build_doc.py draft.md -o out/result
+uv run scripts/inspect_pdf.py out/result.pdf --report out/check.json --out-dir out/previews
 ```
 
-默认 PDF 由 Typst 生成。Word 使用原生多级列表、目录及页码域，打开时请求更新域。阅读器不刷新域时目录页码可能为空。需要缓存实际页码时加 `--refresh-toc`。要求 PDF 与 Word 走同一个分页引擎时用 `--pdf-engine libreoffice`。两种功能都需 PATH 中的 soffice 和额外的 `--with pymupdf`。确认本机中文字体可用，LibreOffice 与 Microsoft Word 仍可能有排版差异。
-
-## 交付前检查
-
-对最终 PDF 做逐页扫描，打开渲染图检查标题、首尾页、目录页码和跳转、表格、图注、代码、公式及提示的分页和缺字情况。自动提示需要人工判断。需要时用 `--pages all` 或 `--pages 2,5`。Word 排版前后自动核对正文公式、图片、表格、脚注和外链。需要交付 Word 时还要渲染检查，尤其关注分节和字体替代。
+含文献键的原稿使用下面这一组命令。已提供的本地文献库可直接使用，不要用示例条目替代缺失的真实来源。
 
 ```bash
-uv run --with pymupdf --with pypdf --with pypdfium2 --with pillow python scripts/inspect_pdf.py result.pdf --report check.json --out-dir previews
+uv run scripts/check_draft.py draft.md --bibliography sources.bib
+uv run scripts/build_doc.py draft.md --bibliography sources.bib -o out/result
 ```
 
-遇到编译与断行问题时查看 [Typst 中文排版说明](references/typst_cn_pitfalls.md)。说明无法验证的部分和重要的模板回退项。
+默认输出两种格式。按需加 `--format pdf`、`--format docx` 或 `--preview out/page.png`。只做预览时不写正式文档。可选元数据有 title、subtitle、org、author、date、preset、mode、theme、indent、toc、cover、header、numbering 和 highlight。用简单单行值。元数据开关写 true 或 false，命令行用 on 或 off。可用 `--help` 查询。
+
+## 交付前
+
+1. **内容**。假设读者看不到对话，核对稿件能否独立回答关键问题。核实数字、出处、条件和不确定性。原稿检查仅提示常见结构问题。
+2. **成品**。查看 PDF 检查报告和实际渲染图，重点检查首尾、目录、表图、公式、代码和答案分界。需要时加 `--pages all`。Word 构建会比对公式及部分对象数量，仍须渲染检查版面。可用 `--pdf-engine libreoffice` 渲染 DOCX 或用 `--refresh-toc` 回填页码，两者需要 soffice。参考[排错表](references/typst_cn_pitfalls.md)。
+3. **回复**。交付用户要求的格式，说明重要假设、未核实处及版式偏差。只有检查过的环境才可以声称验证通过。预览、日志与临时文件按需保留。

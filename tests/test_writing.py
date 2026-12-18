@@ -1,0 +1,178 @@
+"""Writing and documentation examples. Run locally or in the CI environment."""
+
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pymupdf
+from docx import Document
+
+ROOT = Path(__file__).resolve().parents[1]
+EX = ROOT / "examples"
+BUILD = ROOT / "scripts" / "build_doc.py"
+CHECK = ROOT / "scripts" / "check_draft.py"
+
+
+def run(*args, ok=True):
+    p = subprocess.run(
+        [sys.executable, *map(str, args)], capture_output=True, text=True, check=False
+    )
+    assert (p.returncode == 0) == ok, p.stdout + p.stderr
+    return p
+
+
+def read(base):
+    with pymupdf.open(str(base) + ".pdf") as doc:
+        pdf = [re.sub(r"\s+", "", p.get_text()) for p in doc]
+    return pdf, Document(str(base) + ".docx")
+
+
+def test_lint(root):
+    path = root / "初稿.md"
+    path.write_text(
+        """# 标题
+### 跳了一级
+文献[1–3]及未定义脚注[^unknown]。
+![](none.png)
+【待确认】
+````md
+```
+TODO [23]
+```
+````
+`TBD [42]` 和 $a[17]$。
+# 参考文献
+[1] 资料甲
+[3] 资料乙
+[3] 资料丙
+[^a]: 未使用
+""",
+        encoding="utf-8",
+    )
+    raw = path.read_bytes()
+    result = run(CHECK, path, "--strict", "--json", ok=False)
+    assert result.returncode == 2
+    issues = json.loads(result.stdout)[0]["issues"]
+    assert [(x["line"], x["code"]) for x in issues] == [
+        (2, "heading-jump"),
+        (3, "note-missing"),
+        (3, "ref-missing"),
+        (4, "image-label"),
+        (4, "image-missing"),
+        (5, "unfinished"),
+        (15, "ref-duplicate"),
+        (16, "note-unused"),
+    ], issues
+    assert path.read_bytes() == raw
+    for bad, code in [("```python\nprint(1)", "fence-open"), ("$$\nX=1", "math-open")]:
+        path.write_text(bad, encoding="utf-8")
+        assert code in run(CHECK, path).stdout
+    run(
+        CHECK, "--strict", "--bibliography", EX / "sample.bib", *sorted(EX.glob("*.md"))
+    )
+
+
+def test_short(root):
+    path = root / "一页 讲义.md"
+    for content in ["# 单个标题\n\n", ""]:
+        path.write_text(
+            "---\npreset: notes\n---\n\n" + content + "这是一页简短的讲义。\n",
+            encoding="utf-8",
+        )
+        dest = root / "子目录" / "讲义.v2"
+        run(BUILD, path, "-o", dest)
+        pdf, word = read(dest)
+        assert len(pdf) == 1 and "目录" not in pdf[0] and "一页简短" in pdf[0]
+        assert not word.element.xpath('//w:instrText[contains(.,"TOC ")]')
+        assert not (root / "子目录" / "讲义.pdf").exists()
+
+
+def test_samples(root):
+    for stem in ("lesson", "decision_memo", "practice_exam", "seminar"):
+        args = ["--template", EX / "seminar.json"] if stem == "seminar" else []
+        source = EX / ("lesson.md" if args else stem + ".md")
+        run(BUILD, source, "-o", root / stem, *args)
+        pdf, word = read(root / stem)
+        if stem == "practice_exam":
+            assert len(pdf) == 2 and "参考答案" not in pdf[0] and "参考答案" in pdf[1]
+            assert word.element.xpath('//w:br[@w:type="page"]')
+        elif stem == "decision_memo":
+            assert len(word.tables) == 1 and "使用率" in pdf[0]
+        else:
+            assert word.element.xpath("//m:oMath") and "lower_bound" in "".join(pdf)
+            assert word.styles["Title"].font.size.pt == (23 if args else 22)
+            if args:
+                assert str(word.styles["Title"].font.color.rgb) == "7B3220"
+
+
+def test_citations(root):
+    dest = root / "citations"
+    bib = EX / "sample.bib"
+    run(BUILD, EX / "reading_note.md", "--bibliography", bib, "-o", dest)
+    pages, word = read(dest)
+    for body in (
+        "".join(pages),
+        "".join(p.text.replace(" ", "") for p in word.paragraphs),
+    ):
+        assert (
+            "IllustrativeSurvey" in body
+            and "@sample2025" not in body
+            and body.count("参考文献") == 1
+        ), body
+    assert not next(
+        p for p in word.paragraphs if p.text == "参考文献"
+    ).paragraph_format.page_break_before
+    err = run(BUILD, EX / "reading_note.md", "--format", "docx", "-o", dest, ok=False)
+    assert "--bibliography" in err.stderr
+    assert "library-missing" in run(CHECK, EX / "reading_note.md").stdout
+    numeric = root / "numeric"
+    run(
+        BUILD,
+        EX / "reading_note.md",
+        "--bibliography",
+        bib,
+        "--csl",
+        EX / "numeric-demo.csl",
+        "-o",
+        numeric,
+    )
+    pdf_num, word_num = read(numeric)
+    assert "".join(pdf_num).count("[1]") == 2
+    assert sum(p.text.count("[1]") for p in word_num.paragraphs) == 2
+    before = [dest.with_suffix(ext).read_bytes() for ext in (".pdf", ".docx")]
+    invalid = root / "missing.md"
+    invalid.write_text("# A\n\nMissing [@missingkey].\n", encoding="utf-8")
+    assert "key-missing" in run(CHECK, invalid, "--bibliography", bib).stdout
+    result = run(BUILD, invalid, "--bibliography", bib, "-o", dest, ok=False)
+    assert "missingkey" in result.stderr
+    assert before == [dest.with_suffix(ext).read_bytes() for ext in (".pdf", ".docx")]
+    run(BUILD, invalid, "--csl", root / "invalid.csl", ok=False)
+
+
+def test_documents(root):
+    for part in [
+        ROOT / "README.md",
+        ROOT / "SKILL.md",
+        *ROOT.glob("docs/*.md"),
+        *ROOT.glob("references/*.md"),
+    ]:
+        for link in re.findall(r"\]\(([^() ]+)\)", part.read_text(encoding="utf-8")):
+            if "://" not in link and not link.startswith("#"):
+                marker = link.split("#")[0]
+                assert (part.parent / marker).exists(), (part, marker)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp:
+        for check in (
+            test_lint,
+            test_short,
+            test_samples,
+            test_citations,
+            test_documents,
+        ):
+            check(Path(temp))
+            print("PASS", check.__name__)

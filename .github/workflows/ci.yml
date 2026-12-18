@@ -29,3 +29,4 @@ jobs:
           .venv/bin/python tests/run_smoke_tests.py
           .venv/bin/python tests/test_template.py
           .venv/bin/python tests/test_workflows.py
+          .venv/bin/python tests/test_writing.py

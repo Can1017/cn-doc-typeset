@@ -1,41 +1,33 @@
-# 中文文档 Typst / Pandoc 排版调优与避坑速查
+# 排版排错表
 
-## 1. 行距与标题间距：为什么 Typst 数值要比直觉大
+先用最短的原稿复现。调整后重新导出，查看发生变化的页及相邻页。默认 PDF 由 Typst 排版，原生 Word 由 Pandoc 和 python-docx 生成。
 
-- **等效 Word 1.5 倍行距**：Microsoft Word 对小四号（`12 pt`）宋体单倍行距约 `15.6 pt`，因此 **1.5 倍行距** 基准线距约 `23.5–24.5 pt`。Typst 的 `par(leading)` 衡量的是相邻行盒之间的净空隙，设为 `1.05em` 实际只接近 Word 的 1.25 倍；设为 **`leading: 1.32em`** + **`spacing: 1.72em`** 才与 Word 1.5 倍行距 + 段后微距视觉一致。
-- **标题间距必须显著大于行距**：由于正文行间净距已有 `1.32em ≈ 15.8 pt`，且黑体字形上下顶格较满，如果标题 `below` 设为 `6–12 pt`，视觉上反而会比正文两行之间更挤！推荐：
-  - 一级标题（`16 pt` 黑体）：`above: 32pt, below: 22pt`
-  - 二级标题（`14 pt` 黑体）：`above: 26pt, below: 18pt`
-  - 三级标题（`12.5 pt` 黑体）：`above: 22pt, below: 16pt`
+| 现象 | 优先检查 | 处理 |
+|---|---|---|
+| 无法启动 Pandoc 或不识别 Typst | `pandoc --version`，以及 `PANDOC_BIN` 指向的文件 | 使用与机器架构匹配的 Pandoc。本机测试用 3.14 |
+| 中文缺字、方框、空白 | 实际转换器能访问哪些中文字体 | 安装适用字体。Linux 可用 Noto CJK。macOS 的无界面 LibreOffice 会在未指定 FONTCONFIG_FILE 时尝试系统字体目录 |
+| 生成了意外的封面或编号 | 命令行、原稿顶部配置、预设和指定模板 | 一般开关按命令行、原稿、预设取值。模板的已识别版式属性会覆盖对应默认值。手写标题编号时用 `--numbering off` |
+| 未出现目录 | 标题是否为标题语法，是否只剩文档主标题 | 单个起始一级标题可能提升为主标题。没有可列条目时不生成空目录 |
+| Word 预览看不到目录页码 | 阅读器是否刷新动态域 | 在 Word 更新域或用 `--refresh-toc`。相同内容的 Typst 页码不能代替 Word 页码 |
+| 题目和答案混排 | 分页符是否位于代码块或列表中 | 在两段之间单独写 `<!-- pagebreak -->`，前后留空行 |
+| 正文引用显示原始键 | 文献库和键是否匹配 | 检查与构建都传 `--bibliography`。用本地 CSL 指定著录格式，校对引用的实际依据 |
+| 图片找不到或字号太小 | 图片相对位置、版心和原图 | 以原稿目录为基准。图片语法可加 `{width=70%}`，核对两种输出中的实际宽度 |
+| 表格换页或长串挤压其他列 | 列数、最长不可断行内容、图表标题 | 列表和表格前后留空行。用管道表格，表题放在紧邻表格的上一段。超宽表按读者查询方式拆分 |
+| 公式冲出右侧或段落字距过大 | 长行内公式、网址、符号串 | 将长式单独放入 `$$...$$`，链接用描述性文字。不要用连续空格模拟对齐 |
+| 代码开头和主体分散 | 代码行数和折行 | 24 行以内优先整块保留。长代码在逻辑边界分段，避免靠减小整篇字号解决 |
+| 只想改模板一项 | 自动识别是否有偏差 | 保存 JSON，改需要的字段，再用 `--template` 和 `--preview` 核验 |
 
-## 2. Pandoc → Typst 必加参数与常见坑
+## 交付前复查
 
-- **必须加 `--wrap=none`**：否则 Pandoc 会把较长的表题（如 `表 1　...`）或含脚注的标题折成两行，导致后处理正则只匹配第一行，出现“第一行居中加粗、第二行左对齐细体”的断层。
-- **清除 `#horizontalrule`**：Markdown 中的 `---` 分割线会被 Pandoc 转成 `#horizontalrule`，正式文档中通常应移除，避免章节间出现杂乱横线。
-- **长数字破坏中文两端对齐**：若中文段落中夹带超长不可断行数字或长公式（如 19 位大整数），两端对齐会把前一行汉字拉得极稀疏；应将长数值/长公式单独放进 `$$...$$` 展示公式块。
-- **列表内嵌套展示公式**：有序列表项内如果放了 `$$...$$` 且后面还有续段，续段必须按列表正文对齐缩进（3 空格）并在下一项前空一行，否则 Pandoc 会提前结束列表并把下一项编号拼进正文。
-- **关系符下标竖排碰撞**：Pandoc 会把 LaTeX 的 `\le_P` 转为 Typst `lt.eq_P`，Typst 默认将关系运算符的下标正放在符号下方，容易与目录或表格邻行重叠；`build_doc.py` 已自动将关系符下标改写为 `scripts(lt.eq)_P`，使其与 LaTeX 一致地落在右下方。
-- **跨格式手动分页**：如需在试题与答案、正文与附表之间强制分页，在 Markdown 单独一行写入 `<!-- pagebreak -->` 或 `\newpage` 即可同时在 PDF 与 Word 中生效，无需手写原生 Typst 分页块。
-- **短代码块防撕裂**：`build_doc.py` 已对 `<= 18` 行的短代码块/伪码/ASCII 图自动启用 `breakable: false`，避免页底仅残留 1–2 行后被腰斩至下一页。
+```bash
+uv run scripts/inspect_pdf.py out/result.pdf --pages all --out-dir out/render --report out/check.json
+```
 
-## 3. 标准学术三线表（跨页不破版）
+重点看页末标题、前后页相接的代码、脚注、长表续页、图题位置和目录链接。短末页可能是自然分节。疑似缺字要回看渲染图。检查脚本不会自动重写文稿，也不能替代对内容的核实。
 
-- **切勿在 `#set table(stroke: ...)` 中无条件写 `bottom: 1.5pt + black`**，否则每一行底部都会画出粗黑线！
-- 正确做法：`#set table(stroke: none)`，并把顶线与栏目线放入 `table.header(...)`：
-  ```typst
-  table.header(
-    table.hline(stroke: 1.5pt + black),
-    [列1], [列2],
-    table.hline(stroke: 0.75pt + black),
-  ),
-  ```
-- **短表不拆页、长表优雅跨页**：
-  - 数据行 `< 9` 行的短表用 `#block(breakable: false)[#table(...)]` 并在表尾加单条 `table.hline(stroke: 1.5pt + black)`，防止 3 行小表被拆成“1 行在页底 + 2 行在下一页”。
-  - 数据行 `>= 9` 行的长表保持外层 `breakable: true`，并用 `table.footer(table.hline(stroke: 1.5pt + black))`，这样跨页时每页顶部自动重复三线表头、每页底部自动封口。
-- **列对齐**：Pandoc 对无冒号的 Markdown 表格 `|---|---|` 会输出 `align: (auto, ...)`，在居中包裹下容易使所有长文本列都居中；应自动将长文本列强制设为 `left`，纯数值列设为 `right`，短标签列设为 `center`。
+## 维护脚本时
 
-## 4. macOS 工具链注意事项
-
-- Apple Silicon（arm64）下切勿安装 `pypandoc-binary`（自带 x86_64 二进制会报 `Bad CPU type`）；应使用原生 arm64 `pandoc`（如 `brew install pandoc` 或官方 arm64 压缩包放至 `~/.local/bin/pandoc`）。
-- 导出 PDF 优先使用 `uv run --with typst`，完全绕开 Microsoft Word 的 macOS 沙盒弹窗限制，且 60+ 页文档编译仅需 ~3 秒。
-- 中文字体栈推荐：`("Times New Roman", "Songti SC", "Hiragino Sans GB")`（正文）与 `("Times New Roman", "Heiti SC", "Hiragino Sans GB")`（标题），代码使用 `("Menlo", "Heiti SC", "Hiragino Sans GB")`。
+- 保留 Pandoc 的 `--wrap=none`，避免后处理把同一条表题当成两段。修改预处理时要同时测试围栏代码和真实分页。
+- 确认两种版式引擎实际显示的基线间距。Typst 的 leading 是行盒净间距，Word 固定行距给的是基线距离。
+- 对跨页表格分别检查表头、表尾和中间页。图文保持在一起要结合字号、页高和换行结果判断。
+- 处理 Word 段落时保留 Office Math、超链接和脚注节点。只在文字节点上移除标记，避免重设整段纯文本。
