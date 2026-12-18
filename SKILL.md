@@ -53,5 +53,5 @@ uv run scripts/build_doc.py draft.md --bibliography sources.bib -o out/result
 ## 交付前
 
 1. **内容**。假设读者看不到对话，核对稿件能否独立回答关键问题。核实数字、出处、条件和不确定性。原稿检查仅提示常见结构问题。
-2. **成品**。查看 PDF 检查报告和实际渲染图，重点检查首尾、目录、表图、公式、代码和答案分界。需要时加 `--pages all`。Word 构建会比对公式及部分对象数量，仍须渲染检查版面。可用 `--pdf-engine libreoffice` 渲染 DOCX 或用 `--refresh-toc` 回填页码，两者需要 soffice。参考[排错表](references/typst_cn_pitfalls.md)。
+2. **成品**。查看 PDF 检查报告和实际渲染图，重点检查首尾、目录、表图、公式、代码和答案分界。需要时加 `--pages all`。Word 构建会比对公式及部分对象数量，仍须渲染检查版面。可用 `--pdf-engine libreoffice` 渲染 DOCX 或用 `--refresh-toc` 回填页码，两者需要 soffice。要求 Microsoft Word 实测时，用 Word 打开副本核对打印布局，参照[Word 验收样张](docs/word-validation.md)。需要可点击目录的 PDF 时，加 `--require-internal-links --report out/check.json` 检查最终 PDF，再核对目录页的 `internal_targets`。参考[排错表](references/typst_cn_pitfalls.md)。
 3. **回复**。交付用户要求的格式，说明重要假设、未核实处及版式偏差。只有检查过的环境才可以声称验证通过。预览、日志与临时文件按需保留。

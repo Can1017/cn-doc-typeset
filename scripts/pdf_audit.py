@@ -3,6 +3,28 @@
 import re
 
 
+def internal_page(link, names, total):
+    """Resolve only local page jumps. Never open a URL or another file."""
+    import pymupdf as fitz
+
+    if link["kind"] == fitz.LINK_GOTO:
+        target = link.get("page")
+    elif link["kind"] == fitz.LINK_NAMED and link.get("nameddest"):
+        name = link["nameddest"]
+        if name not in names:
+            # Some readers expose UTF-8 destination names as Latin-1 bytes.
+            try:
+                name = name.encode("latin1").decode("utf8")
+            except UnicodeError:
+                return None
+        target = names.get(name, {}).get("page")
+    else:
+        return None
+    if isinstance(target, int) and 0 <= target < total:
+        return target + 1
+    return None
+
+
 def audit(path):
     import pymupdf as fitz
 
@@ -11,7 +33,13 @@ def audit(path):
         n = len(doc)
         if not n or doc.needs_pass:
             raise ValueError("没有可供检查的页面")
+        names = doc.resolve_names()
         for i, page in enumerate(doc):
+            links = page.get_links()
+            targets = [
+                dest for link in links
+                if (dest := internal_page(link, names, n)) is not None
+            ]
             reasons = set()
             warnings = set()
             w, h = page.rect.width, page.rect.height
@@ -88,6 +116,8 @@ def audit(path):
             pages.append(
                 {
                     "page": i + 1,
+                    "links": len(links),
+                    "internal_targets": targets,
                     "reasons": sorted(reasons),
                     "warnings": sorted(warnings),
                 }
@@ -96,4 +126,10 @@ def audit(path):
     for row in pages:
         if row["warnings"] and row["page"] > 1:
             selected.add(row["page"] - 1)
-    return {"total": n, "preview": sorted(selected), "pages": pages}
+    return {
+        "total": n,
+        "preview": sorted(selected),
+        "links": sum(row["links"] for row in pages),
+        "internal_links": sum(len(row["internal_targets"]) for row in pages),
+        "pages": pages,
+    }

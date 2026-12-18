@@ -619,7 +619,8 @@ def build_pdf(
     text_edges = ""
     if "line" in body_style:
         size = body_style.get("pt",12)
-        height = body_style["line"] if body_style["exact"] else body_style["line"] * size * 1.2
+        points = body_style["exact"] or body_style.get("at_least")
+        height = body_style["line"] if points else body_style["line"] * size * 1.2
         # Set explicit font edges so baseline distances do not depend on cap height.
         text_edges = "top-edge: 0.8em, bottom-edge: -0.2em,"
         leading = f"{max(0, height-size):.3f}pt"
@@ -1238,16 +1239,16 @@ def build_docx(
         sectPr = sec._sectPr
         for old in sectPr.xpath("./w:pgNumType"):
             sectPr.remove(old)
-        sectPr.append(new_el("pgNumType", fmt=fmt, start=str(start)))
+        sectPr.insert_element_before(new_el("pgNumType", fmt=fmt, start=str(start)),
+                                     "w:cols", "w:titlePg", "w:docGrid")
 
     def add_page_field(p):
         for kind in ("begin", "instr", "separate", "val", "end"):
             r = OxmlElement("w:r")
             r.append(make_rpr(10.0, color=BLACK))
             if kind == "begin":
-                fb = new_el("fldChar", fldCharType="begin")
-                fb.set(qn("w:dirty"), "true")
-                r.append(fb)
+                # Word paginates PAGE automatically. Marking it dirty prompts even without a TOC.
+                r.append(new_el("fldChar", fldCharType="begin"))
             elif kind == "instr":
                 it = OxmlElement("w:instrText")
                 it.set(qn("xml:space"), "preserve")
@@ -1326,21 +1327,24 @@ def build_docx(
             e.getparent().remove(e)
         return u
 
+    compact_notes = opts["preset"] == "notes"
     para_after_pt = 4 if indent_pt > 0 else 8
     for nm in ["Normal", "Body Text", "First Paragraph", "Compact"]:
         if nm in d.styles or nm in ("Normal", "Body Text", "First Paragraph"):
             u = cfg_style(nm, 12.0, line_mult=1.5, before=0, after=para_after_pt, color=BLACK)
             u.paragraph_format.alignment = A.JUSTIFY
+            # Word inherits firstLineChars even when a child overrides firstLine
+            # in twips, shifting titles, code and footers. Use twips throughout.
             u.paragraph_format.first_line_indent = Pt(indent_pt)
-            if indent == "2em":
-                ppr_u = u.element.get_or_add_pPr()
-                ind_el = ppr_u.find(qn("w:ind"))
-                if ind_el is not None:
-                    ind_el.set(qn("w:firstLineChars"), "200")
+            for ind in u.element.xpath("./w:pPr/w:ind"):
+                ind.attrib.pop(qn("w:firstLineChars"), None)
+            if compact_notes:
+                u.paragraph_format.line_spacing = Pt(21)
+                u.paragraph_format.line_spacing_rule = LS.AT_LEAST
 
     cfg_style("Title", 22, fixed_line=32, before=12, after=8, ch=CH_HEAD, bold=True, color=ACCENT)
     cfg_style("Subtitle", 14, fixed_line=22, before=0, after=20, ch=CH_BODY, color=BLACK)
-    cfg_style("Heading 1", 16, fixed_line=26, before=28, after=14, ch=CH_HEAD, bold=True, color=ACCENT)
+    cfg_style("Heading 1", 16, fixed_line=26, before=16 if compact_notes else 28, after=7 if compact_notes else 14, ch=CH_HEAD, bold=True, color=ACCENT)
     cfg_style("Heading 2", 14, fixed_line=24, before=20, after=10, ch=CH_HEAD, bold=True, color=ACCENT)
     cfg_style("Heading 3", 12.5, fixed_line=22, before=15, after=7, ch=CH_HEAD, bold=True, color=ACCENT)
     cfg_style("Footnote Text", 9.0, fixed_line=14.0, before=1, after=2, ch=CH_BODY, color=BLACK)
@@ -1399,14 +1403,10 @@ def build_docx(
             p.style = "Normal"
             p.alignment = A.JUSTIFY
             p.paragraph_format.first_line_indent = Pt(indent_pt)
-            p.paragraph_format.line_spacing_rule = LS.ONE_POINT_FIVE
-            p.paragraph_format.line_spacing = 1.5
         elif has_abstract and txt.startswith("关键词"):
             p.style = "Normal"
             p.alignment = A.JUSTIFY
             p.paragraph_format.first_line_indent = Pt(0)
-            p.paragraph_format.line_spacing_rule = LS.ONE_POINT_FIVE
-            p.paragraph_format.line_spacing = 1.5
 
     # Native dynamic Word TOC field (TOC \o "1-3" \h \z \u) + PAGEREF + Dual Section Break!
     if (use_toc or has_abstract) and first_h1 is not None:
@@ -1672,7 +1672,8 @@ def build_docx(
 
     if opts["cover"]:
         word_layout.cover(d, doc_title, meta.get("org") or meta.get("organization") or meta.get("course"))
-    if use_toc:
+    word_layout.modern_word_layout(d)
+    if use_toc and first_h1 is not None:
         word_layout.refresh_on_open(d)
     sec0 = d.sections[-1]
     sec0.header.is_linked_to_previous = False

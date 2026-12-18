@@ -3,7 +3,7 @@
 从仓库根目录执行。测试在临时目录创建输入与成品，不依赖私人文档。安装 Pandoc 和中文字体。需要验证真实 Word 分页时还应安装 LibreOffice，确保 PATH 下有 soffice。
 
 ```bash
-uv run --with python-docx --with typst --with pypdf --with pypdfium2 --with pillow python tests/run_smoke_tests.py
+uv run --with python-docx --with typst --with pymupdf --with pypdf --with pypdfium2 --with pillow python tests/run_smoke_tests.py
 uv run --with python-docx --with typst --with pymupdf python tests/test_template.py
 uv run --with python-docx --with typst --with pymupdf --with pypdf --with pypdfium2 --with pillow python tests/test_workflows.py
 uv run --with python-docx --with typst --with pymupdf python tests/test_writing.py
@@ -20,7 +20,7 @@ uv run --with python-docx --with typst --with pymupdf python tests/test_writing.
 
 1. 按 [README](../README.md) 生成两版讲义，核对标题对齐、颜色和代码。运行[实例页](examples.md)中的范文预览。
 2. 用 `uv run scripts/inspect_pdf.py out/lesson.pdf --pages all --report out/check.json --out-dir out/pages` 查看每一页。关注缺字、表格越界和题目答案边界。
-3. 另用 `uv run scripts/build_doc.py examples/practice_exam.md --pdf-engine libreoffice -o out/word-exam` 检查 DOCX 渲染后的分页。需要承诺特定阅读器表现时，在该阅读器里复核。
+3. 另用 `uv run scripts/build_doc.py examples/practice_exam.md --pdf-engine libreoffice -o out/word-exam` 检查 DOCX 渲染后的分页。需要承诺特定阅读器表现时，在该阅读器里复核。参见 [Microsoft Word 验收步骤与实测样张](word-validation.md)。
 4. 阅读正文并检查实际主张，例如二分查找是否返回重复元素的第一个下标，评分点是否合计 20 分。结构测试不能判定内容正确。
 
 ## 更新示例图

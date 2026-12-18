@@ -13,8 +13,8 @@ from docx.oxml.ns import qn
 from docx.shared import Pt
 
 
-def element(name, **attrs):
-    e = OxmlElement("w:" + name)
+def element(tag, **attrs):
+    e = OxmlElement("w:" + tag)
     for k, v in attrs.items():
         e.set(qn("w:" + k), str(v))
     return e
@@ -124,12 +124,26 @@ def cover(doc, title, org):
     items[-1]._p.get_or_add_pPr().append(section)
 
 
+def modern_word_layout(doc):
+    """Pandoc may omit the layout version, putting Word into compatibility mode."""
+    settings = doc.settings.element
+    compat = settings.find(qn("w:compat"))
+    if compat is None:
+        compat = element("compat")
+        settings.insert_element_before(compat, "w:docVars", "w:rsids", "m:mathPr", "w:themeFontLang")
+    for old in compat.findall(qn("w:compatSetting")):
+        if old.get(qn("w:name")) == "compatibilityMode":
+            compat.remove(old)
+    compat.append(element("compatSetting", name="compatibilityMode",
+                          uri="http://schemas.microsoft.com/office/word", val=15))
+
+
 def refresh_on_open(doc):
     settings = doc.settings.element
     update = settings.find(qn("w:updateFields"))
     if update is None:
         update = element("updateFields")
-        settings.append(update)
+        settings.insert_element_before(update, "w:compat", "w:docVars", "w:rsids", "m:mathPr")
     update.set(qn("w:val"), "true")
 
 

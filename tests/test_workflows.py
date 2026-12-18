@@ -153,6 +153,31 @@ Another page.
             assert "Table of Contents" not in pdf[1].get_text()
 
 
+def test_navigation(root):
+    path = root / "links.pdf"
+    report = root / "links.json"
+    args = (path, "--backend", "python", "--report", report, "--out-dir", root,
+            "--require-internal-links", "--scale", "0.25")
+    with pymupdf.open() as pdf:
+        pdf.new_page()
+        pdf.new_page()
+        pdf[0].insert_link({
+            "kind": pymupdf.LINK_URI, "uri": "https://example.org",
+            "from": pymupdf.Rect(50, 50, 130, 80),
+        })
+        pdf.save(path)
+        assert "未检测到" in run("inspect_pdf.py", *args, ok=False)
+        pdf[0].insert_link({
+            "kind": pymupdf.LINK_GOTO, "page": 1,
+            "from": pymupdf.Rect(50, 90, 130, 120),
+        })
+        pdf.save(path)
+    run("inspect_pdf.py", *args)
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["links"] == 2 and data["internal_links"] == 1
+    assert data["pages"][0]["internal_targets"] == [2]
+
+
 def test_check(root):
     source = root / "audit.pdf"
     with pymupdf.open() as pdf:
@@ -187,6 +212,6 @@ def test_check(root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        for test in (test_form, test_build, test_check):
+        for test in (test_form, test_build, test_check, test_navigation):
             test(Path(tmp))
             print("PASS", test.__name__)

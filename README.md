@@ -2,7 +2,7 @@
 
 把一段需求、现有 Markdown 或一份参考范文，整理成可编辑的 Word 和适合阅读、打印的 PDF。直接调用就能使用内置排版。也可以只借用范文的版式，或保留现有 Word 表单并填写指定字段。
 
-[安装与试跑](#安装与试跑) · [写作实例](docs/examples.md) · [模板与表单](references/template_workflow.md) · [AI 执行说明](SKILL.md) · [测试](#测试)
+[安装与试跑](#安装与试跑) · [写作实例](docs/examples.md) · [Word 实测与样张](docs/word-validation.md) · [模板与表单](references/template_workflow.md) · [AI 执行说明](SKILL.md) · [测试](#测试)
 
 ## 同一篇讲义，两种版式
 
@@ -66,6 +66,8 @@ uv run scripts/inspect_pdf.py out/lesson.pdf --report out/check.json --out-dir o
 模板名默认保存在 `~/.config/cn-doc-typeset/templates`，同名配置不会被覆盖。可用 `CN_DOC_TEMPLATE_DIR` 指定其他目录。把示例中的 JSON 换成实际 DOCX 路径，即可从范文开始。详见[版式参数及限制](references/template_workflow.md)。
 
 **如何选择 PDF 引擎**　默认 Typst 可独立排版。Word 目录在打开时请求刷新，部分预览器会显示空白页码。需预填目录页码时加 `--refresh-toc`。需按 Word 文档的分页生成 PDF 时加 `--pdf-engine libreoffice`。这两种操作都要求 PATH 中有 LibreOffice 的 soffice。Microsoft Word 的字体和分页仍可能不同。
+
+**交付带目录的电子版**　用 `uv run scripts/inspect_pdf.py out/report.pdf --require-internal-links --report out/check.json` 检查成品。缺少可解析的文内跳转时返回退出码 2。按页核对目录目标的方法见 [Word 实测与样张](docs/word-validation.md)。
 
 **检查的边界**　稿件检查能发现常见占位符、标题跳级、缺图、脚注和手写编号文献问题。PDF 检查会提示疑似缺字、越界和分页问题。两个检查命令都可加 `--strict`，有提示时返回退出码 2。仍需人工核实论据、图表、公式和页码。遇到问题可查[排版排错表](references/typst_cn_pitfalls.md)。
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["pymupdf>=1.24", "pypdf", "pypdfium2", "pillow"]
+# dependencies = ["pymupdf>=1.24", "pypdfium2", "pillow"]
 # ///
 """Scan pages for common layout issues and render selected previews."""
 from __future__ import annotations
@@ -113,41 +113,26 @@ for pNum in targets {{
 
 def inspect_cross_platform(pdf_path: Path, out_dir: Path, page_arg: str, scale: float):
     try:
-        from pypdf import PdfReader
+        import pymupdf
     except ImportError as exc:
-        raise SystemExit(
-            "非 macOS 环境需要 pypdf 与 pypdfium2，请执行：\n"
-            "  uv run --with pypdf --with pypdfium2 --with pillow python3 inspect_pdf.py <pdf>"
-        ) from exc
+        raise SystemExit("请使用 uv run scripts/inspect_pdf.py 载入 PyMuPDF") from exc
 
-    reader = PdfReader(str(pdf_path))
-    total = len(reader.pages)
-    print(f"PDF Pages: {total}")
-
-    total_links = 0
-    for i, pg in enumerate(reader.pages):
-        annots = pg.get("/Annots") or []
-        c = sum(1 for a in annots if a.get_object().get("/Subtype") == "/Link")
-        total_links += c
-        if i < 4 and c > 0:
-            print(f"  Page {i + 1} clickable links: {c}")
-    print(f"Total clickable links: {total_links}")
-
-    def walk_outline(items, depth=0):
-        for item in items:
-            if isinstance(item, list):
-                if depth < 2:
-                    walk_outline(item, depth + 1)
-            else:
-                try:
-                    pg_idx = reader.get_destination_page_number(item) + 1
-                    print(f"  {'  ' * depth}p.{pg_idx}  {item.title}")
-                except Exception:
-                    pass
-
-    if reader.outline:
-        print("Outline bookmarks:")
-        walk_outline(reader.outline)
+    with pymupdf.open(pdf_path) as reader:
+        total = len(reader)
+        print(f"PDF Pages: {total}")
+        total_links = 0
+        for i, pg in enumerate(reader):
+            count = len(pg.get_links())
+            total_links += count
+            if i < 4 and count:
+                print(f"  Page {i + 1} clickable links: {count}")
+        print(f"Total clickable links: {total_links}")
+        outline = reader.get_toc()
+        if outline:
+            print("Outline bookmarks:")
+            for level, title, page in outline:
+                if level <= 3:
+                    print(f"  {'  ' * (level - 1)}p.{page}  {title}")
 
     targets = parse_pages(page_arg, total)
     try:
@@ -191,6 +176,10 @@ def main():
     )
     ap.add_argument("--report", type=Path, help="保存全页检查报告 JSON")
     ap.add_argument("--strict", action="store_true", help="发现待复查项时返回退出码 2")
+    ap.add_argument(
+        "--require-internal-links", action="store_true",
+        help="要求至少一个能解析到本文页面的跳转链接，缺少时返回退出码 2",
+    )
     args = ap.parse_args()
     if not math.isfinite(args.scale) or args.scale <= 0:
         ap.error("请提供正数渲染倍率")
@@ -200,17 +189,21 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
 
     flagged = []
-    if args.pages == "auto" or args.report or args.strict:
+    missing_links = False
+    if args.pages == "auto" or args.report or args.strict or args.require_internal_links:
         from pdf_audit import audit
 
         try:
             result = audit(pdf_path)
         except ImportError:
-            if args.report or args.strict:
+            if args.report or args.strict or args.require_internal_links:
                 ap.error("生成报告或严格检查请安装 pymupdf")
             print("未安装 pymupdf，将渲染所有页供人工复查")
             args.pages = "all"
         else:
+            missing_links = args.require_internal_links and not result["internal_links"]
+            if missing_links:
+                print("未检测到有效的文内跳转链接，请检查目录或导出方式")
             for row in result["pages"]:
                 if row["warnings"]:
                     flagged.append(row["page"])
@@ -237,7 +230,7 @@ def main():
     else:
         inspect_cross_platform(pdf_path, out_dir, args.pages, args.scale)
 
-    if flagged and args.strict:
+    if missing_links or (flagged and args.strict):
         raise SystemExit(2)
 
 

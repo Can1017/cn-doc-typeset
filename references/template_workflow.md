@@ -17,7 +17,15 @@ uv run scripts/build_doc.py draft.md --template @课程 -o result
 - 仅提取格式。原文、外部关系、页眉文字、签名和校徽不会复制。表格、提示框与独立封面使用内置布局。已识别属性优先，缺项回退预设。Word 与 Typst 的字体替代、行距及分页可能不同。需要跟随 Word 分页时用 `--pdf-engine libreoffice`，详见主说明。
 - `@名称` 默认对应 `~/.config/cn-doc-typeset/templates/名称.json`，可设置环境变量 `CN_DOC_TEMPLATE_DIR`。保存不覆盖已有文件。JSON 也可以独立于版式库分享，检查字体授权与机器可用性。
 
-下面是一份可直接使用的最小配置。页面以毫米计，字号与首行缩进以磅计。颜色为六位十六进制。角色有 title、subtitle、body、h1、h2、h3。可设置 font、pt、bold、color。段前与段后用 before、after 表示，单位为磅。Word 还可设置 align、indent、line 与 exact。exact 为 true 表示固定磅值，否则为倍数。Typst 支持正文固定行距和缩进，倍数行距按字号估算，支持主标题对齐与正文两端对齐。
+下面是一份可直接使用的最小配置。页面以毫米计，字号与首行缩进以磅计。颜色为六位十六进制。角色有 title、subtitle、body、h1、h2、h3。可设置 font、pt、bold、color。段前与段后用 before、after 表示，单位为磅。Word 还可设置 align、indent 与 line。提取 Word 范文时，行距数值和规则作为一组选择。Typst 按磅值或字号估算正文基线间距。
+
+| Word 行距 | JSON 中的正文设置 |
+|---|---|
+| 最小值 21 磅，允许高公式撑开 | `{"line": 21, "at_least": true}` |
+| 固定值 22 磅 | `{"line": 22, "exact": true}` |
+| 1.5 倍 | `{"line": 1.5}` |
+
+将上述设置放在 `body` 下。`exact` 和 `at_least` 不能同时为 true。旧配置中的固定值仍然有效。旧版从最小值范文保存的配置需要重新提取或手动改为最小值。
 
 ```json
 {

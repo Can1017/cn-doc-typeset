@@ -88,6 +88,7 @@ def test_short(root):
         assert len(pdf) == 1 and "目录" not in pdf[0] and "一页简短" in pdf[0]
         styles = [(p.style.name, p.text[:20]) for p in word.paragraphs]
         assert not word.element.xpath('//w:instrText[contains(.,"TOC ")]'), styles
+        assert not word.settings.element.xpath("./w:updateFields")
         if content:
             assert ("Title", "单个标题") in styles, styles
         assert not (root / "子目录" / "讲义.pdf").exists()
@@ -99,6 +100,18 @@ def test_samples(root):
         source = EX / ("lesson.md" if args else stem + ".md")
         run(BUILD, source, "-o", root / stem, *args)
         pdf, word = read(root / stem)
+        if stem == "lesson":
+            assert word.settings.element.xpath(
+                './w:compat/w:compatSetting[@w:name="compatibilityMode"]/@w:val'
+            ) == ["15"]
+            assert not word.settings.element.xpath("./w:updateFields")
+            normal = word.styles["Normal"]
+            assert normal.paragraph_format.first_line_indent.pt == 24
+            assert not normal.element.xpath("./w:pPr/w:ind/@w:firstLineChars")
+            assert normal.element.xpath('./w:pPr/w:spacing[@w:lineRule="atLeast"]')
+            for footer in (word.sections[0].footer, word.sections[0].first_page_footer):
+                assert footer._element.xpath('.//w:instrText[contains(.,"PAGE")]')
+                assert not footer._element.xpath(".//w:fldChar/@w:dirty")
         if stem == "practice_exam":
             assert len(pdf) == 2 and "参考答案" not in pdf[0] and "参考答案" in pdf[1]
             assert word.element.xpath('//w:br[@w:type="page"]')

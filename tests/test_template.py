@@ -8,6 +8,7 @@ from zipfile import ZipFile
 
 import pymupdf
 from docx import Document
+from docx.enum.text import WD_LINE_SPACING as LS
 from docx.shared import Mm, Pt
 
 BUILD = Path(__file__).resolve().parents[1] / "scripts" / "build_doc.py"
@@ -91,6 +92,20 @@ def test_template():
             assert any(
                 "Introduction" in s["text"] and abs(s["size"] - 19) < 0.1 for s in spans
             )
+        assert example.styles["Normal"].paragraph_format.line_spacing_rule == LS.EXACTLY
+        # Round-trip a minimum height through a named layout. A taller equation
+        # must be allowed to expand its line in Word.
+        pf = word.styles["Normal"].paragraph_format
+        pf.line_spacing_rule = LS.AT_LEAST
+        minimum = root / "minimum.docx"
+        word.save(minimum)
+        profile = root / "minimum.json"
+        run("minimum_out", "--template", minimum, "--save-layout", profile)
+        copy = run("reused", "--template", profile)
+        pf = copy.styles["Normal"].paragraph_format
+        assert pf.line_spacing_rule == LS.AT_LEAST and pf.line_spacing.pt == 22
+        profile.write_text('{"body":{"line":20,"exact":true,"at_least":true}}')
+        run("conflict", "--template", profile, success=False)
         via_pdf = run("pdf_in", "--template", str(root / "styled.pdf"))
         assert via_pdf.styles["Normal"].font.size.pt == 13
         run("ref", "--template", str(ref), success=False)

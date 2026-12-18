@@ -29,7 +29,12 @@ def value(el, tag, attr="val"):
 
 def mode(rows):
     out = {}
-    for k in sorted({key for row in rows for key in row}):
+    # A value and its unit must come from the same sample (e.g. 1.5x vs 21 pt).
+    spacing = ("line", "exact", "at_least")
+    samples = Counter(tuple(row[k] for k in spacing) for row in rows if "line" in row)
+    if samples:
+        out.update(zip(spacing, samples.most_common(1)[0][0]))
+    for k in sorted({key for row in rows for key in row} - set(spacing)):
         out[k] = Counter(row[k] for row in rows if k in row).most_common(1)[0][0]
     return out
 
@@ -60,9 +65,11 @@ def props(el):
         if value(p, "ind", "firstLine"):
             result["indent"] = int(value(p, "ind", "firstLine")) / 20
         if value(p, "spacing", "line"):
-            exact = value(p, "spacing", "lineRule") in ("exact", "atLeast")
-            result["line"] = int(value(p, "spacing", "line")) / (20 if exact else 240)
-            result["exact"] = exact
+            rule = value(p, "spacing", "lineRule")
+            unit = 20 if rule in ("exact", "atLeast") else 240
+            result["line"] = int(value(p, "spacing", "line")) / unit
+            result["exact"] = rule == "exact"
+            result["at_least"] = rule == "atLeast"
     return result
 
 
@@ -264,7 +271,7 @@ def typ_text(style, fonts, size, weight, color):
 
 
 def apply_word(doc, profile, page):
-    from docx.enum.text import WD_ALIGN_PARAGRAPH as A
+    from docx.enum.text import WD_ALIGN_PARAGRAPH as A, WD_LINE_SPACING as LS
     from docx.oxml.ns import qn
     from docx.shared import Mm, Pt, RGBColor
 
@@ -296,9 +303,14 @@ def apply_word(doc, profile, page):
         if "after" in settings:
             pf.space_after = Pt(settings["after"])
         if "line" in settings:
-            pf.line_spacing = (
-                Pt(settings["line"]) if settings["exact"] else settings["line"]
-            )
+            if settings.get("at_least"):
+                pf.line_spacing = Pt(settings["line"])
+                pf.line_spacing_rule = LS.AT_LEAST
+            elif settings["exact"]:
+                pf.line_spacing = Pt(settings["line"])
+                pf.line_spacing_rule = LS.EXACTLY
+            else:
+                pf.line_spacing = settings["line"]
         if "align" in settings:
             pf.alignment = align[settings["align"]]
         if "indent" in settings:
@@ -374,6 +386,7 @@ def validate(profile):
             "align",
             "line",
             "exact",
+            "at_least",
             "indent",
             "before",
             "after",
@@ -385,11 +398,14 @@ def validate(profile):
             raise ValueError(f"{role} 字号或缩进超出支持范围")
         if not all(number(style.get(k, 0), 0, 300) for k in ("before", "after")):
             raise ValueError(f"{role} 段落间距无效")
-        if not number(style.get("line", 1), 0.1, 300 if style.get("exact") else 10):
+        if style.get("at_least") and ("line" not in style or style.get("exact")):
+            raise ValueError(f"{role} 最小行距需要指定磅值且不能同时使用固定行距")
+        points = style.get("exact") or style.get("at_least")
+        if not number(style.get("line", 1), 0.1, 300 if points else 10):
             raise ValueError(f"{role} 行距无效")
         if "line" in style:
             style.setdefault("exact", False)
-        for key in ("bold", "exact"):
+        for key in ("bold", "exact", "at_least"):
             if key in style and type(style[key]) is not bool:
                 raise ValueError(f"{role}.{key} 必须为布尔值")
         if style.get("align", "left") not in ("left", "right", "center", "both"):
