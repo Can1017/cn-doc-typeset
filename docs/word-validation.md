@@ -43,4 +43,4 @@ uv run scripts/inspect_pdf.py out/word-print.pdf --pages all --out-dir out/print
 uv run scripts/inspect_pdf.py out/report.pdf --require-internal-links --report out/navigation.json --out-dir out/digital
 ```
 
-本次 Word 打印件有目录文字和页码，却没有可点击链接。Typst 版有 7 个文内跳转，第 3 页的 `internal_targets` 为 `[4, 4, 5]`。这个数组使用从 1 开始的 PDF 物理页码。外部网址不计入 `internal_links`。有文内跳转也可能只有脚注链接，仍需核对目录所在页的目标和条目是否对应。
+本次 Word 打印件有目录文字和页码，却没有可点击链接。Typst 版有 7 个文内跳转，第 3 页的 `internal_targets` 为 `[4, 4, 5]`。这个数组使用从 1 开始的 PDF 物理页码。外部网址和页面内没有可点击面积的链接不计入 `internal_links`。有文内跳转也可能只有脚注链接，仍需核对目录所在页的目标和条目是否对应。

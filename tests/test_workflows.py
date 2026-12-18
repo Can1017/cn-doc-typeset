@@ -165,6 +165,11 @@ def test_navigation(root):
             "kind": pymupdf.LINK_URI, "uri": "https://example.org",
             "from": pymupdf.Rect(50, 50, 130, 80),
         })
+        # A zero-height jump at a page boundary cannot be clicked.
+        pdf[0].insert_link({
+            "kind": pymupdf.LINK_GOTO, "page": 1,
+            "from": pymupdf.Rect(50, 180, 130, 180),
+        })
         pdf.save(path)
         assert "未检测到" in run("inspect_pdf.py", *args, ok=False)
         pdf[0].insert_link({

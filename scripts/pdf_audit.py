@@ -3,6 +3,12 @@
 import re
 
 
+def visible_links(page):
+    # A page break inside a linked block can leave an extra zero-height
+    # annotation. It has a destination but no clickable area.
+    return [link for link in page.get_links() if not (link["from"] & page.rect).is_empty]
+
+
 def internal_page(link, names, total):
     """Resolve only local page jumps. Never open a URL or another file."""
     import pymupdf as fitz
@@ -35,7 +41,7 @@ def audit(path):
             raise ValueError("没有可供检查的页面")
         names = doc.resolve_names()
         for i, page in enumerate(doc):
-            links = page.get_links()
+            links = visible_links(page)
             targets = [
                 dest for link in links
                 if (dest := internal_page(link, names, n)) is not None

@@ -47,7 +47,10 @@ print("PDF Pages: \\(total)")
 var totalLinks = 0
 for i in 0..<total {{
     if let p = doc.page(at: i) {{
-        let c = p.annotations.filter {{ $0.type == "Link" }}.count
+        let crop = p.bounds(for: .cropBox)
+        let c = p.annotations.filter {{
+            $0.type == "Link" && !$0.bounds.intersection(crop).isEmpty
+        }}.count
         totalLinks += c
         if i < 4 && c > 0 {{
             print("  Page \\(i+1) clickable links: \\(c)")
@@ -117,12 +120,14 @@ def inspect_cross_platform(pdf_path: Path, out_dir: Path, page_arg: str, scale: 
     except ImportError as exc:
         raise SystemExit("请使用 uv run scripts/inspect_pdf.py 载入 PyMuPDF") from exc
 
+    from pdf_audit import visible_links
+
     with pymupdf.open(pdf_path) as reader:
         total = len(reader)
         print(f"PDF Pages: {total}")
         total_links = 0
         for i, pg in enumerate(reader):
-            count = len(pg.get_links())
+            count = len(visible_links(pg))
             total_links += count
             if i < 4 and count:
                 print(f"  Page {i + 1} clickable links: {count}")
